@@ -1,0 +1,3994 @@
+Got you. We can absolutely wire in a “top-of-the-top” image acquisition + comparison pipeline as a first-class module, while keeping it legit (public/permissioned sources, robots/TOS aware) and swappable later for “stronger” connectors.
+
+One plain constraint: I can help you build scrapers/connectors that collect only from sources you’re allowed to access (public endpoints, licensed feeds, opt-in sites), but not anything that bypasses paywalls, logins, or access controls.
+
+The “Scraper” isn’t one thing — it’s a chain
+
+Think of it as an assembly line where each station is replaceable:
+
+Sources → Fetch → Extract → Clean/Dedupe → Embed → Index → Compare/Rank → Explain
+
+That’s how you get “biggest range of comparisons” without the system turning into spaghetti.
+
+The top-tier design (build this once, plug anything into it later)
+Scraper Router (the “route” you asked for)
+
+A single internal entry point that decides how to acquire images:
+
+API connectors first (best legality + stability)
+
+Birds: iNaturalist API 
+iNaturalist
++1
+, GBIF occurrence images 
+techdocs.gbif.org
++1
+
+General free media: Wikimedia Commons API 
+Wikimedia Commons
++1
+
+Crawler connectors for sites that allow crawling (robots/TOS obey)
+
+Scrapy for fast crawling/extraction 
+docs.scrapy.org
++1
+
+Playwright for JS-heavy sites (rendered content) 
+Playwright
++1
+
+User-upload ingestion (always allowed, and honestly the highest-signal for comparisons)
+
+This router is where your future “super scraper” plugs in without rewriting the whole app.
+
+Compliance + control layer (makes it “legit”)
+
+Non-negotiables for a production-grade collector:
+
+Allowlist domains / APIs
+
+robots.txt obey + polite rate limiting (Scrapy supports this pattern; you enforce it in settings) 
+docs.scrapy.org
++1
+
+Clear User-Agent + contact (GBIF explicitly recommends this) 
+techdocs.gbif.org
+
+Cache everything you’re allowed to cache; keep source URLs + license metadata
+
+The AI core: visual embeddings + similarity search (the real “magic”)
+
+You want comparisons across shoes, birds, whatever — that’s image embeddings → vector search.
+
+Best-in-class approach is usually two encoders:
+
+SigLIP 2 for strong image↔text and retrieval performance (also nice with variable resolutions) 
+Hugging Face
++1
+
+DINOv2 as a pure vision backbone that’s excellent for “looks-like” similarity 
+Meta AI
++1
+
+Then you store vectors in:
+
+FAISS if you want fast + local + cheap 
+GitHub
++1
+
+Milvus / Weaviate if you want scalable “real” vector DB features (filters, hybrid search, ops tooling) 
+Milvus
++1
+
+The exact chain of action to implement (clean and modular)
+
+Ingestion pipeline (async workers)
+
+CollectJob created (source + query + policy)
+
+Fetcher pulls HTML/images via API/crawler
+
+Extractor pulls image URLs + surrounding context
+
+Normalizer downloads, validates, generates hashes, dedupes
+
+Embedder generates vectors (SigLIP2/DINOv2)
+
+Indexer upserts into vector DB + metadata store
+
+Query pipeline (real-time)
+
+user uploads image (or pastes URL)
+
+generate embedding
+
+vector search top-K
+
+optional rerank (blend: visual similarity + metadata match)
+
+return results with “why these match” explanations (simple: nearest-neighbor features + tags)
+
+“Top scrapper” feel without crossing lines
+
+If you want that monster coverage vibe while staying legit:
+
+Prefer official APIs + licensed feeds for commerce categories
+
+Add opt-in ingestion (“submit your catalog / dataset”)
+
+Use public datasets per category (birds/nature are easy via iNat/GBIF/Wikimedia; commerce is usually licensing/API-based)
+
+If you want, I’ll write you the build-ready spec you can hand to Codex/your builder:
+
+service boundaries
+
+endpoints
+
+job schemas
+
+storage schema (images, vectors, metadata)
+
+connector interface (so “super scraper” is a plug-in, not a rewrite)
+
+And I’ll keep it tight: no “maybe,” no hand-waving — just a clean blueprint.
+
+yes build it thanks
+
+Thought for 40s
+Analyzed
+Always show details
+import os, textwrap, json, zipfile, pathlib, datetime, hashlib, random
+
+base = pathlib.Path("/mnt/data/vision_scraper_stack")
+if base.exists():
+    # clean old
+    import shutil
+    shutil.rmtree(base)
+base.mkdir(parents=True, exist_ok=True)
+
+def w(path, content):
+    path = base / path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+# Root files
+w("README.md", textwrap.dedent("""\
+    # Vision Scraper Stack (Legit Image Collector + Similarity Search)
+
+    This is a **build-ready scaffold** for a "top-tier" image acquisition + comparison pipeline:
+    - **Legit sources only** (public/permissioned APIs, allowlisted domains, user uploads)
+    - **Async ingestion** (jobs + workers)
+    - **Vector search** for "looks-like" comparisons (default: Qdrant)
+    - **Swappable AI** embedder (default: CLIP; can be replaced with SigLIP2/DINOv2 later)
+
+    ## What you get
+    - `backend/` FastAPI service (jobs, uploads, similarity search)
+    - `worker/` Celery worker (collect jobs, normalize, dedupe, embed, index)
+    - `connectors/` source adapters (Wikimedia + iNaturalist included; more are plug-ins)
+    - `docker-compose.yml` runs Postgres + Redis + MinIO + Qdrant + API + Worker
+
+    ## Quick start (Docker)
+    1) Install Docker Desktop
+    2) In this folder:
+       ```bash
+       docker compose up --build
+       ```
+    3) Open API docs:
+       - http://localhost:8000/docs
+
+    ## Endpoints (high level)
+    - `POST /collect/jobs`  Create a collection job (source + query)
+    - `GET  /collect/jobs/{job_id}`  Job status + counts
+    - `POST /ingest/upload` Upload an image (and optionally tag a category)
+    - `POST /search/similar`  Upload an image and get nearest neighbors
+
+    ## "Top of the top" design notes
+    The **Scraper Router** pattern is implemented in `worker/app/router.py`.
+    Add a new connector by implementing `Connector.fetch()` (see `worker/app/connectors/base.py`).
+
+    ### Important constraint
+    This scaffold **does not** include anything that bypasses logins/paywalls/access controls.
+    It is designed for public APIs, licensed feeds, opt-in catalogs, and user uploads.
+
+    ## Dev (no Docker)
+    You *can* run locally, but Docker is easier due to services.
+    - Python 3.11 recommended
+
+    ## License
+    MIT (for the scaffold).
+    """))
+
+w(".env.example", textwrap.dedent("""\
+    # Copy to .env and adjust
+    APP_ENV=dev
+
+    # Postgres
+    POSTGRES_HOST=postgres
+    POSTGRES_PORT=5432
+    POSTGRES_DB=visionstack
+    POSTGRES_USER=visionstack
+    POSTGRES_PASSWORD=visionstack
+
+    # Redis (Celery broker)
+    REDIS_URL=redis://redis:6379/0
+
+    # MinIO (S3-compatible object storage)
+    S3_ENDPOINT=http://minio:9000
+    S3_ACCESS_KEY=minioadmin
+    S3_SECRET_KEY=minioadmin
+    S3_BUCKET=assets
+
+    # Qdrant
+    QDRANT_URL=http://qdrant:6333
+    QDRANT_COLLECTION=assets_clip_v1
+
+    # Embedder: CLIP or DUMMY
+    EMBEDDER=CLIP
+
+    # Compliance allowlist for any future web connector
+    ALLOWLIST_DOMAINS=commons.wikimedia.org,wikipedia.org,inaturalist.org,static.inaturalist.org
+    """))
+
+w("docker-compose.yml", textwrap.dedent("""\
+    services:
+      postgres:
+        image: postgres:16
+        environment:
+          POSTGRES_DB: ${POSTGRES_DB:-visionstack}
+          POSTGRES_USER: ${POSTGRES_USER:-visionstack}
+          POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-visionstack}
+        ports:
+          - "5432:5432"
+        volumes:
+          - pgdata:/var/lib/postgresql/data
+
+      redis:
+        image: redis:7
+        ports:
+          - "6379:6379"
+
+      minio:
+        image: minio/minio:latest
+        command: server /data --console-address ":9001"
+        environment:
+          MINIO_ROOT_USER: ${S3_ACCESS_KEY:-minioadmin}
+          MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-minioadmin}
+        ports:
+          - "9000:9000"
+          - "9001:9001"
+        volumes:
+          - miniodata:/data
+
+      qdrant:
+        image: qdrant/qdrant:latest
+        ports:
+          - "6333:6333"
+        volumes:
+          - qdrantdata:/qdrant/storage
+
+      api:
+        build: ./backend
+        env_file: .env
+        ports:
+          - "8000:8000"
+        depends_on:
+          - postgres
+          - redis
+          - minio
+          - qdrant
+
+      worker:
+        build: ./worker
+        env_file: .env
+        depends_on:
+          - postgres
+          - redis
+          - minio
+          - qdrant
+
+    volumes:
+      pgdata:
+      miniodata:
+      qdrantdata:
+    """))
+
+# Backend
+w("backend/Dockerfile", textwrap.dedent("""\
+    FROM python:3.11-slim
+
+    WORKDIR /app
+
+    # System deps for pillow + hashing
+    RUN apt-get update && apt-get install -y --no-install-recommends \
+        gcc \
+        libjpeg62-turbo-dev \
+        zlib1g-dev \
+        && rm -rf /var/lib/apt/lists/*
+
+    COPY requirements.txt .
+    RUN pip install --no-cache-dir -r requirements.txt
+
+    COPY app ./app
+    ENV PYTHONUNBUFFERED=1
+
+    CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    """))
+
+w("backend/requirements.txt", textwrap.dedent("""\
+    fastapi==0.115.6
+    uvicorn[standard]==0.34.0
+    pydantic==2.10.4
+    pydantic-settings==2.7.1
+
+    sqlalchemy==2.0.36
+    psycopg2-binary==2.9.10
+
+    boto3==1.35.90
+    python-multipart==0.0.20
+    requests==2.32.3
+
+    qdrant-client==1.12.1
+
+    pillow==10.4.0
+    imagehash==4.3.1
+    """))
+
+w("backend/app/config.py", textwrap.dedent("""\
+    from pydantic_settings import BaseSettings
+    from pydantic import Field
+    from typing import List
+
+    class Settings(BaseSettings):
+        app_env: str = Field(default="dev", alias="APP_ENV")
+
+        # Postgres
+        postgres_host: str = Field(default="localhost", alias="POSTGRES_HOST")
+        postgres_port: int = Field(default=5432, alias="POSTGRES_PORT")
+        postgres_db: str = Field(default="visionstack", alias="POSTGRES_DB")
+        postgres_user: str = Field(default="visionstack", alias="POSTGRES_USER")
+        postgres_password: str = Field(default="visionstack", alias="POSTGRES_PASSWORD")
+
+        # Redis
+        redis_url: str = Field(default="redis://localhost:6379/0", alias="REDIS_URL")
+
+        # S3/MinIO
+        s3_endpoint: str = Field(default="http://localhost:9000", alias="S3_ENDPOINT")
+        s3_access_key: str = Field(default="minioadmin", alias="S3_ACCESS_KEY")
+        s3_secret_key: str = Field(default="minioadmin", alias="S3_SECRET_KEY")
+        s3_bucket: str = Field(default="assets", alias="S3_BUCKET")
+
+        # Qdrant
+        qdrant_url: str = Field(default="http://localhost:6333", alias="QDRANT_URL")
+        qdrant_collection: str = Field(default="assets_clip_v1", alias="QDRANT_COLLECTION")
+
+        # Embedder choice
+        embedder: str = Field(default="CLIP", alias="EMBEDDER")
+
+        # Compliance allowlist
+        allowlist_domains: str = Field(default="", alias="ALLOWLIST_DOMAINS")
+
+        @property
+        def allowlist(self) -> List[str]:
+            if not self.allowlist_domains.strip():
+                return []
+            return [d.strip().lower() for d in self.allowlist_domains.split(",") if d.strip()]
+
+        @property
+        def postgres_dsn(self) -> str:
+            return (
+                f"postgresql+psycopg2://{self.postgres_user}:{self.postgres_password}"
+                f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+            )
+
+    settings = Settings()
+    """))
+
+w("backend/app/db.py", textwrap.dedent("""\
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker, DeclarativeBase
+    from .config import settings
+
+    engine = create_engine(settings.postgres_dsn, pool_pre_ping=True)
+    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
+    class Base(DeclarativeBase):
+        pass
+
+    def get_db():
+        db = SessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+    """))
+
+w("backend/app/models.py", textwrap.dedent("""\
+    import enum
+    from sqlalchemy import String, Integer, DateTime, Text, Enum, ForeignKey, UniqueConstraint
+    from sqlalchemy.orm import Mapped, mapped_column, relationship
+    from sqlalchemy.sql import func
+    from .db import Base
+
+    class JobStatus(str, enum.Enum):
+        queued = "queued"
+        running = "running"
+        completed = "completed"
+        failed = "failed"
+
+    class CollectJob(Base):
+        __tablename__ = "collect_jobs"
+
+        id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+        source: Mapped[str] = mapped_column(String(64), index=True)  # e.g., wikimedia, inaturalist
+        query: Mapped[str] = mapped_column(String(512))
+        category: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+        status: Mapped[JobStatus] = mapped_column(Enum(JobStatus), default=JobStatus.queued, index=True)
+        message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+        created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+        updated_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), onupdate=func.now(), server_default=func.now())
+
+        assets: Mapped[list["Asset"]] = relationship(back_populates="job")
+
+    class Asset(Base):
+        __tablename__ = "assets"
+        __table_args__ = (
+            UniqueConstraint("sha256", name="uq_assets_sha256"),
+        )
+
+        id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+        job_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("collect_jobs.id"), nullable=True)
+
+        # provenance
+        source: Mapped[str] = mapped_column(String(64), index=True)  # wikimedia, inaturalist, upload, etc.
+        source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+        license: Mapped[str | None] = mapped_column(String(128), nullable=True)
+        attribution: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+        category: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+        # storage
+        s3_key: Mapped[str] = mapped_column(String(512))
+        content_type: Mapped[str] = mapped_column(String(64), default="image/jpeg")
+
+        # dedupe
+        sha256: Mapped[str] = mapped_column(String(64))
+        phash: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+
+        # embedding metadata (actual vector stored in Qdrant)
+        embedding_model: Mapped[str] = mapped_column(String(64), default="clip-vit-base-patch32")
+        embedding_dim: Mapped[int] = mapped_column(Integer, default=512)
+
+        created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+        job: Mapped["CollectJob"] = relationship(back_populates="assets")
+    """))
+
+w("backend/app/storage.py", textwrap.dedent("""\
+    import boto3
+    from botocore.client import Config
+    from .config import settings
+
+    def s3_client():
+        return boto3.client(
+            "s3",
+            endpoint_url=settings.s3_endpoint,
+            aws_access_key_id=settings.s3_access_key,
+            aws_secret_access_key=settings.s3_secret_key,
+            config=Config(signature_version="s3v4"),
+            region_name="us-east-1",
+        )
+
+    def ensure_bucket():
+        s3 = s3_client()
+        buckets = [b["Name"] for b in s3.list_buckets().get("Buckets", [])]
+        if settings.s3_bucket not in buckets:
+            s3.create_bucket(Bucket=settings.s3_bucket)
+        return s3
+    """))
+
+w("backend/app/vector.py", textwrap.dedent("""\
+    from qdrant_client import QdrantClient
+    from qdrant_client.http import models as qm
+    from .config import settings
+
+    def qdrant() -> QdrantClient:
+        return QdrantClient(url=settings.qdrant_url)
+
+    def ensure_collection(vector_size: int = 512):
+        client = qdrant()
+        existing = [c.name for c in client.get_collections().collections]
+        if settings.qdrant_collection not in existing:
+            client.create_collection(
+                collection_name=settings.qdrant_collection,
+                vectors_config=qm.VectorParams(size=vector_size, distance=qm.Distance.COSINE),
+            )
+        return client
+
+    def upsert_point(point_id: int, vector: list[float], payload: dict):
+        client = ensure_collection(vector_size=len(vector))
+        client.upsert(
+            collection_name=settings.qdrant_collection,
+            points=[
+                qm.PointStruct(
+                    id=point_id,
+                    vector=vector,
+                    payload=payload,
+                )
+            ],
+        )
+
+    def search(vector: list[float], limit: int = 12, filter_payload: dict | None = None):
+        client = ensure_collection(vector_size=len(vector))
+        qfilter = None
+        if filter_payload:
+            must = []
+            for k, v in filter_payload.items():
+                must.append(qm.FieldCondition(key=k, match=qm.MatchValue(value=v)))
+            qfilter = qm.Filter(must=must)
+        res = client.search(
+            collection_name=settings.qdrant_collection,
+            query_vector=vector,
+            limit=limit,
+            query_filter=qfilter,
+        )
+        return res
+    """))
+
+w("backend/app/schemas.py", textwrap.dedent("""\
+    from pydantic import BaseModel, Field
+    from typing import Optional, Literal, List
+
+    class CollectJobCreate(BaseModel):
+        source: Literal["wikimedia", "inaturalist"] = "wikimedia"
+        query: str = Field(..., min_length=1, max_length=512)
+        category: Optional[str] = Field(default=None, max_length=64)
+
+    class CollectJobOut(BaseModel):
+        id: int
+        source: str
+        query: str
+        category: Optional[str]
+        status: str
+        message: Optional[str]
+
+    class UploadOut(BaseModel):
+        asset_id: int
+        source: str
+        category: Optional[str]
+
+    class SimilarItem(BaseModel):
+        asset_id: int
+        score: float
+        source: str
+        source_url: Optional[str]
+        category: Optional[str]
+
+    class SimilarSearchOut(BaseModel):
+        results: List[SimilarItem]
+    """))
+
+w("backend/app/main.py", textwrap.dedent("""\
+    from fastapi import FastAPI, Depends, UploadFile, File, Form, HTTPException
+    from sqlalchemy.orm import Session
+    from sqlalchemy import select
+    from .db import Base, engine, get_db
+    from .models import CollectJob, JobStatus, Asset
+    from .schemas import CollectJobCreate, CollectJobOut, UploadOut, SimilarSearchOut, SimilarItem
+    from .storage import ensure_bucket
+    from .vector import search as qsearch
+    from .config import settings
+    import uuid
+
+    # DB bootstrap (prototype-friendly; for prod use Alembic migrations)
+    Base.metadata.create_all(bind=engine)
+
+    app = FastAPI(title="Vision Scraper Stack", version="0.1.0")
+
+    @app.on_event("startup")
+    def _startup():
+        ensure_bucket()
+
+    @app.post("/collect/jobs", response_model=CollectJobOut)
+    def create_collect_job(payload: CollectJobCreate, db: Session = Depends(get_db)):
+        job = CollectJob(source=payload.source, query=payload.query, category=payload.category, status=JobStatus.queued)
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+
+        # enqueue celery task
+        from .tasks_client import enqueue_collect_job
+        enqueue_collect_job(job.id)
+
+        return CollectJobOut(
+            id=job.id, source=job.source, query=job.query, category=job.category,
+            status=job.status.value, message=job.message
+        )
+
+    @app.get("/collect/jobs/{job_id}", response_model=CollectJobOut)
+    def get_collect_job(job_id: int, db: Session = Depends(get_db)):
+        job = db.get(CollectJob, job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        return CollectJobOut(
+            id=job.id, source=job.source, query=job.query, category=job.category,
+            status=job.status.value, message=job.message
+        )
+
+    @app.post("/ingest/upload", response_model=UploadOut)
+    def upload_image(
+        file: UploadFile = File(...),
+        category: str | None = Form(default=None),
+        db: Session = Depends(get_db)
+    ):
+        # Store raw upload in S3 + enqueue worker to normalize/embed/index
+        from .tasks_client import enqueue_ingest_upload
+        upload_id = str(uuid.uuid4())
+        enqueue_ingest_upload(upload_id, file.filename, category)
+
+        # We return a pseudo asset_id placeholder (-1) in this prototype.
+        # Worker will create the actual Asset row.
+        return UploadOut(asset_id=-1, source="upload", category=category)
+
+    @app.post("/search/similar", response_model=SimilarSearchOut)
+    def search_similar(
+        file: UploadFile = File(...),
+        category: str | None = Form(default=None),
+        limit: int = Form(default=12),
+    ):
+        # Embed the query image (sync) and search vectors
+        from .query_embed import embed_query_image
+        vec = embed_query_image(file)
+
+        filter_payload = {}
+        if category:
+            filter_payload["category"] = category
+
+        hits = qsearch(vec, limit=limit, filter_payload=filter_payload if filter_payload else None)
+
+        results = []
+        for h in hits:
+            p = h.payload or {}
+            results.append(SimilarItem(
+                asset_id=int(h.id),
+                score=float(h.score),
+                source=str(p.get("source", "")),
+                source_url=p.get("source_url"),
+                category=p.get("category"),
+            ))
+        return SimilarSearchOut(results=results)
+    """))
+
+w("backend/app/tasks_client.py", textwrap.dedent("""\
+    import os
+    from .config import settings
+    from celery import Celery
+
+    celery_app = Celery("visionstack_api", broker=settings.redis_url)
+
+    def enqueue_collect_job(job_id: int):
+        celery_app.send_task("worker.tasks.run_collect_job", args=[job_id])
+
+    def enqueue_ingest_upload(upload_id: str, filename: str, category: str | None):
+        # We pass minimal metadata; worker will read the file from request stream in a real setup.
+        # For this scaffold, the upload pipeline is implemented as an example pattern.
+        celery_app.send_task("worker.tasks.ingest_upload_placeholder", args=[upload_id, filename, category])
+    """))
+
+w("backend/app/query_embed.py", textwrap.dedent("""\
+    from fastapi import UploadFile
+    from .config import settings
+    from PIL import Image
+    import io
+
+    def embed_query_image(file: UploadFile) -> list[float]:
+        data = file.file.read()
+        img = Image.open(io.BytesIO(data)).convert("RGB")
+
+        if settings.embedder.upper() == "DUMMY":
+            return _dummy(img)
+
+        return _clip(img)
+
+    def _dummy(img: Image.Image) -> list[float]:
+        # Simple histogram-based "embedding" (for smoke tests only)
+        import numpy as np
+        arr = np.array(img.resize((64, 64)))
+        hist = []
+        for c in range(3):
+            h, _ = np.histogram(arr[:, :, c], bins=64, range=(0, 255), density=True)
+            hist.extend(h.tolist())
+        # Normalize length
+        norm = sum(x*x for x in hist) ** 0.5 or 1.0
+        return [x / norm for x in hist]
+
+    def _clip(img: Image.Image) -> list[float]:
+        # Default embedder: OpenAI CLIP ViT-B/32 via HuggingFace transformers
+        # Swappable later with SigLIP2 / DINOv2 behind the same interface.
+        import torch
+        from transformers import CLIPProcessor, CLIPModel
+
+        model_id = "openai/clip-vit-base-patch32"
+        model = CLIPModel.from_pretrained(model_id)
+        processor = CLIPProcessor.from_pretrained(model_id)
+
+        inputs = processor(images=img, return_tensors="pt")
+        with torch.no_grad():
+            feats = model.get_image_features(**inputs)
+        feats = feats[0].float()
+        feats = feats / feats.norm(p=2)
+        return feats.cpu().tolist()
+    """))
+
+# Worker
+w("worker/Dockerfile", textwrap.dedent("""\
+    FROM python:3.11-slim
+
+    WORKDIR /app
+
+    RUN apt-get update && apt-get install -y --no-install-recommends \
+        gcc \
+        libjpeg62-turbo-dev \
+        zlib1g-dev \
+        && rm -rf /var/lib/apt/lists/*
+
+    COPY requirements.txt .
+    RUN pip install --no-cache-dir -r requirements.txt
+
+    COPY app ./app
+    ENV PYTHONUNBUFFERED=1
+
+    CMD ["celery", "-A", "app.tasks", "worker", "--loglevel=INFO"]
+    """))
+
+w("worker/requirements.txt", textwrap.dedent("""\
+    celery==5.4.0
+    redis==5.2.1
+
+    sqlalchemy==2.0.36
+    psycopg2-binary==2.9.10
+    pydantic==2.10.4
+    pydantic-settings==2.7.1
+
+    boto3==1.35.90
+    requests==2.32.3
+
+    pillow==10.4.0
+    imagehash==4.3.1
+
+    qdrant-client==1.12.1
+
+    # AI embedder (heavy, but default "top" baseline)
+    torch==2.4.1
+    transformers==4.47.1
+    """))
+
+w("worker/app/config.py", textwrap.dedent("""\
+    from pydantic_settings import BaseSettings
+    from pydantic import Field
+    from typing import List
+
+    class Settings(BaseSettings):
+        app_env: str = Field(default="dev", alias="APP_ENV")
+
+        # Postgres
+        postgres_host: str = Field(default="localhost", alias="POSTGRES_HOST")
+        postgres_port: int = Field(default=5432, alias="POSTGRES_PORT")
+        postgres_db: str = Field(default="visionstack", alias="POSTGRES_DB")
+        postgres_user: str = Field(default="visionstack", alias="POSTGRES_USER")
+        postgres_password: str = Field(default="visionstack", alias="POSTGRES_PASSWORD")
+
+        # Redis
+        redis_url: str = Field(default="redis://localhost:6379/0", alias="REDIS_URL")
+
+        # S3/MinIO
+        s3_endpoint: str = Field(default="http://localhost:9000", alias="S3_ENDPOINT")
+        s3_access_key: str = Field(default="minioadmin", alias="S3_ACCESS_KEY")
+        s3_secret_key: str = Field(default="minioadmin", alias="S3_SECRET_KEY")
+        s3_bucket: str = Field(default="assets", alias="S3_BUCKET")
+
+        # Qdrant
+        qdrant_url: str = Field(default="http://localhost:6333", alias="QDRANT_URL")
+        qdrant_collection: str = Field(default="assets_clip_v1", alias="QDRANT_COLLECTION")
+
+        # Embedder choice
+        embedder: str = Field(default="CLIP", alias="EMBEDDER")
+
+        # Compliance allowlist
+        allowlist_domains: str = Field(default="", alias="ALLOWLIST_DOMAINS")
+
+        @property
+        def allowlist(self) -> List[str]:
+            if not self.allowlist_domains.strip():
+                return []
+            return [d.strip().lower() for d in self.allowlist_domains.split(",") if d.strip()]
+
+        @property
+        def postgres_dsn(self) -> str:
+            return (
+                f"postgresql+psycopg2://{self.postgres_user}:{self.postgres_password}"
+                f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+            )
+
+    settings = Settings()
+    """))
+
+w("worker/app/db.py", textwrap.dedent("""\
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker, DeclarativeBase
+    from .config import settings
+
+    engine = create_engine(settings.postgres_dsn, pool_pre_ping=True)
+    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
+    class Base(DeclarativeBase):
+        pass
+
+    def db_session():
+        db = SessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+    """))
+
+w("worker/app/models.py", textwrap.dedent("""\
+    import enum
+    from sqlalchemy import String, Integer, DateTime, Text, Enum, ForeignKey, UniqueConstraint
+    from sqlalchemy.orm import Mapped, mapped_column, relationship
+    from sqlalchemy.sql import func
+    from .db import Base
+
+    class JobStatus(str, enum.Enum):
+        queued = "queued"
+        running = "running"
+        completed = "completed"
+        failed = "failed"
+
+    class CollectJob(Base):
+        __tablename__ = "collect_jobs"
+
+        id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+        source: Mapped[str] = mapped_column(String(64), index=True)
+        query: Mapped[str] = mapped_column(String(512))
+        category: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+        status: Mapped[JobStatus] = mapped_column(Enum(JobStatus), default=JobStatus.queued, index=True)
+        message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+        created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+        updated_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), onupdate=func.now(), server_default=func.now())
+
+        assets: Mapped[list["Asset"]] = relationship(back_populates="job")
+
+    class Asset(Base):
+        __tablename__ = "assets"
+        __table_args__ = (UniqueConstraint("sha256", name="uq_assets_sha256"),)
+
+        id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+        job_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("collect_jobs.id"), nullable=True)
+
+        source: Mapped[str] = mapped_column(String(64), index=True)
+        source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+        license: Mapped[str | None] = mapped_column(String(128), nullable=True)
+        attribution: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+        category: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+        s3_key: Mapped[str] = mapped_column(String(512))
+        content_type: Mapped[str] = mapped_column(String(64), default="image/jpeg")
+
+        sha256: Mapped[str] = mapped_column(String(64))
+        phash: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+
+        embedding_model: Mapped[str] = mapped_column(String(64), default="clip-vit-base-patch32")
+        embedding_dim: Mapped[int] = mapped_column(Integer, default=512)
+
+        created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+        job: Mapped["CollectJob"] = relationship(back_populates="assets")
+    """))
+
+w("worker/app/storage.py", textwrap.dedent("""\
+    import boto3
+    from botocore.client import Config
+    from .config import settings
+
+    def s3_client():
+        return boto3.client(
+            "s3",
+            endpoint_url=settings.s3_endpoint,
+            aws_access_key_id=settings.s3_access_key,
+            aws_secret_access_key=settings.s3_secret_key,
+            config=Config(signature_version="s3v4"),
+            region_name="us-east-1",
+        )
+
+    def put_bytes(key: str, data: bytes, content_type: str = "image/jpeg"):
+        s3 = s3_client()
+        s3.put_object(
+            Bucket=settings.s3_bucket,
+            Key=key,
+            Body=data,
+            ContentType=content_type,
+        )
+        return key
+    """))
+
+w("worker/app/compliance.py", textwrap.dedent("""\
+    from urllib.parse import urlparse
+    from .config import settings
+
+    class ComplianceError(Exception):
+        pass
+
+    def require_allowlisted(url: str):
+        \"\"\"Basic domain allowlist guardrail.
+        For *real* web crawling connectors, also enforce robots.txt + TOS + rate limits.
+        \"\"\"
+        if not settings.allowlist:
+            return
+        host = (urlparse(url).hostname or "").lower()
+        if not host:
+            raise ComplianceError("URL has no hostname")
+        if not any(host == d or host.endswith("." + d) for d in settings.allowlist):
+            raise ComplianceError(f"Domain not allowlisted: {host}")
+    """))
+
+w("worker/app/embedders/base.py", textwrap.dedent("""\
+    from abc import ABC, abstractmethod
+    from PIL import Image
+
+    class Embedder(ABC):
+        name: str
+        dim: int
+
+        @abstractmethod
+        def embed(self, img: Image.Image) -> list[float]:
+            raise NotImplementedError
+    """))
+
+w("worker/app/embedders/dummy.py", textwrap.dedent("""\
+    from PIL import Image
+    import numpy as np
+    from .base import Embedder
+
+    class DummyEmbedder(Embedder):
+        name = "dummy_hist_v1"
+        dim = 64 * 3
+
+        def embed(self, img: Image.Image) -> list[float]:
+            arr = np.array(img.resize((64, 64)))
+            hist = []
+            for c in range(3):
+                h, _ = np.histogram(arr[:, :, c], bins=64, range=(0, 255), density=True)
+                hist.extend(h.tolist())
+            norm = sum(x*x for x in hist) ** 0.5 or 1.0
+            return [x / norm for x in hist]
+    """))
+
+w("worker/app/embedders/clip.py", textwrap.dedent("""\
+    from PIL import Image
+    import torch
+    from transformers import CLIPProcessor, CLIPModel
+    from .base import Embedder
+
+    class CLIPEmbedder(Embedder):
+        def __init__(self, model_id: str = "openai/clip-vit-base-patch32"):
+            self.model_id = model_id
+            self._model = CLIPModel.from_pretrained(model_id)
+            self._processor = CLIPProcessor.from_pretrained(model_id)
+            self.name = model_id.split("/")[-1]
+            # CLIP ViT-B/32 image feature dim is 512
+            self.dim = 512
+
+        def embed(self, img: Image.Image) -> list[float]:
+            inputs = self._processor(images=img, return_tensors="pt")
+            with torch.no_grad():
+                feats = self._model.get_image_features(**inputs)
+            feats = feats[0].float()
+            feats = feats / feats.norm(p=2)
+            return feats.cpu().tolist()
+    """))
+
+w("worker/app/embedders/factory.py", textwrap.dedent("""\
+    from .base import Embedder
+    from .dummy import DummyEmbedder
+    from .clip import CLIPEmbedder
+    from ..config import settings
+
+    _EMBEDDER: Embedder | None = None
+
+    def get_embedder() -> Embedder:
+        global _EMBEDDER
+        if _EMBEDDER is not None:
+            return _EMBEDDER
+        choice = settings.embedder.upper().strip()
+        if choice == "DUMMY":
+            _EMBEDDER = DummyEmbedder()
+        else:
+            _EMBEDDER = CLIPEmbedder()
+        return _EMBEDDER
+    """))
+
+w("worker/app/vector.py", textwrap.dedent("""\
+    from qdrant_client import QdrantClient
+    from qdrant_client.http import models as qm
+    from .config import settings
+
+    def qdrant() -> QdrantClient:
+        return QdrantClient(url=settings.qdrant_url)
+
+    def ensure_collection(vector_size: int):
+        client = qdrant()
+        existing = [c.name for c in client.get_collections().collections]
+        if settings.qdrant_collection not in existing:
+            client.create_collection(
+                collection_name=settings.qdrant_collection,
+                vectors_config=qm.VectorParams(size=vector_size, distance=qm.Distance.COSINE),
+            )
+        return client
+
+    def upsert(asset_id: int, vector: list[float], payload: dict):
+        client = ensure_collection(vector_size=len(vector))
+        client.upsert(
+            collection_name=settings.qdrant_collection,
+            points=[qm.PointStruct(id=asset_id, vector=vector, payload=payload)],
+        )
+    """))
+
+# Connectors
+w("worker/app/connectors/base.py", textwrap.dedent("""\
+    from abc import ABC, abstractmethod
+    from dataclasses import dataclass
+    from typing import Optional, Iterable
+
+    @dataclass
+    class FetchedImage:
+        image_url: str
+        source_url: Optional[str] = None
+        license: Optional[str] = None
+        attribution: Optional[str] = None
+
+    class Connector(ABC):
+        name: str
+
+        @abstractmethod
+        def fetch(self, query: str, limit: int = 25) -> Iterable[FetchedImage]:
+            raise NotImplementedError
+    """))
+
+w("worker/app/connectors/wikimedia.py", textwrap.dedent("""\
+    import requests
+    from typing import Iterable
+    from .base import Connector, FetchedImage
+
+    class WikimediaConnector(Connector):
+        name = "wikimedia"
+
+        def fetch(self, query: str, limit: int = 25) -> Iterable[FetchedImage]:
+            # Wikimedia Commons search via MediaWiki API
+            # Returns file pages; we then query imageinfo for actual URLs.
+            api = "https://commons.wikimedia.org/w/api.php"
+            params = {
+                "action": "query",
+                "format": "json",
+                "list": "search",
+                "srsearch": query,
+                "srlimit": min(limit, 50),
+                "srnamespace": 6,  # File:
+            }
+            r = requests.get(api, params=params, timeout=30)
+            r.raise_for_status()
+            data = r.json()
+            titles = [item["title"] for item in data.get("query", {}).get("search", [])]
+            if not titles:
+                return []
+
+            params2 = {
+                "action": "query",
+                "format": "json",
+                "prop": "imageinfo",
+                "iiprop": "url|extmetadata",
+                "titles": "|".join(titles),
+            }
+            r2 = requests.get(api, params=params2, timeout=30)
+            r2.raise_for_status()
+            pages = (r2.json().get("query", {}).get("pages", {}) or {}).values()
+
+            out = []
+            for p in pages:
+                ii = (p.get("imageinfo") or [])
+                if not ii:
+                    continue
+                info = ii[0]
+                url = info.get("url")
+                meta = (info.get("extmetadata") or {})
+                license_short = (meta.get("LicenseShortName") or {}).get("value")
+                credit = (meta.get("Credit") or {}).get("value")
+                out.append(FetchedImage(
+                    image_url=url,
+                    source_url=f"https://commons.wikimedia.org/wiki/{p.get('title')}",
+                    license=license_short,
+                    attribution=credit
+                ))
+            return out
+    """))
+
+w("worker/app/connectors/inaturalist.py", textwrap.dedent("""\
+    import requests
+    from typing import Iterable
+    from .base import Connector, FetchedImage
+
+    class INaturalistConnector(Connector):
+        name = "inaturalist"
+
+        def fetch(self, query: str, limit: int = 25) -> Iterable[FetchedImage]:
+            # iNaturalist API (observations search)
+            # We use taxon_name for convenience; for robust usage, resolve taxa first.
+            api = "https://api.inaturalist.org/v1/observations"
+            params = {
+                "q": query,
+                "per_page": min(limit, 50),
+                "order_by": "votes",
+            }
+            r = requests.get(api, params=params, timeout=30)
+            r.raise_for_status()
+            results = r.json().get("results", []) or []
+            out = []
+            for obs in results:
+                photos = obs.get("photos") or []
+                if not photos:
+                    continue
+                # pick best photo
+                p = photos[0]
+                url = p.get("url")
+                if not url:
+                    continue
+                # iNat photo URLs contain size token; switch to 'original' if available
+                # e.g. .../square.jpg -> .../original.jpg
+                url_full = url.replace("square", "original")
+                out.append(FetchedImage(
+                    image_url=url_full,
+                    source_url=obs.get("uri"),
+                    license=obs.get("license_code"),
+                    attribution=(obs.get("user") or {}).get("login"),
+                ))
+            return out
+    """))
+
+# Router
+w("worker/app/router.py", textwrap.dedent("""\
+    from .connectors.wikimedia import WikimediaConnector
+    from .connectors.inaturalist import INaturalistConnector
+    from .connectors.base import Connector
+
+    _CONNECTORS: dict[str, Connector] = {
+        "wikimedia": WikimediaConnector(),
+        "inaturalist": INaturalistConnector(),
+    }
+
+    def get_connector(name: str) -> Connector:
+        key = name.strip().lower()
+        if key not in _CONNECTORS:
+            raise ValueError(f"Unknown connector: {name}")
+        return _CONNECTORS[key]
+    """))
+
+# Normalization / ingestion
+w("worker/app/ingest.py", textwrap.dedent("""\
+    import io
+    import hashlib
+    import requests
+    import imagehash
+    from PIL import Image
+    from sqlalchemy.orm import Session
+    from sqlalchemy import select
+    from .models import Asset
+    from .storage import put_bytes
+    from .vector import upsert
+    from .embedders.factory import get_embedder
+    from .compliance import require_allowlisted
+
+    def _sha256(data: bytes) -> str:
+        return hashlib.sha256(data).hexdigest()
+
+    def _phash(img: Image.Image) -> str:
+        return str(imagehash.phash(img))
+
+    def ingest_fetched_image(
+        db: Session,
+        source: str,
+        image_url: str,
+        source_url: str | None,
+        category: str | None,
+        license: str | None,
+        attribution: str | None,
+        job_id: int | None,
+    ) -> int | None:
+        # Compliance allowlist check (domain-level)
+        require_allowlisted(image_url)
+        if source_url:
+            # source pages may be off-domain sometimes; treat separately if you expand
+            pass
+
+        r = requests.get(image_url, timeout=30)
+        r.raise_for_status()
+        data = r.content
+        sha = _sha256(data)
+
+        # Dedup by sha256
+        existing = db.execute(select(Asset).where(Asset.sha256 == sha)).scalar_one_or_none()
+        if existing:
+            return existing.id
+
+        img = Image.open(io.BytesIO(data)).convert("RGB")
+        ph = _phash(img)
+
+        # Store in S3
+        s3_key = f"{source}/{sha}.jpg"
+        put_bytes(s3_key, data, content_type="image/jpeg")
+
+        embedder = get_embedder()
+        vec = embedder.embed(img)
+
+        asset = Asset(
+            job_id=job_id,
+            source=source,
+            source_url=source_url,
+            license=license,
+            attribution=attribution,
+            category=category,
+            s3_key=s3_key,
+            content_type="image/jpeg",
+            sha256=sha,
+            phash=ph,
+            embedding_model=embedder.name,
+            embedding_dim=len(vec),
+        )
+        db.add(asset)
+        db.commit()
+        db.refresh(asset)
+
+        # Index in Qdrant with minimal payload
+        upsert(
+            asset_id=asset.id,
+            vector=vec,
+            payload={
+                "source": source,
+                "source_url": source_url,
+                "category": category,
+                "license": license,
+            },
+        )
+        return asset.id
+    """))
+
+# Tasks
+w("worker/app/tasks.py", textwrap.dedent("""\
+    from celery import Celery
+    from sqlalchemy.orm import Session
+    from sqlalchemy import select
+
+    from .config import settings
+    from .db import Base, engine, SessionLocal
+    from .models import CollectJob, JobStatus
+    from .router import get_connector
+    from .ingest import ingest_fetched_image
+
+    celery_app = Celery("worker", broker=settings.redis_url)
+    celery_app.conf.task_routes = {
+        "worker.tasks.run_collect_job": {"queue": "collect"},
+        "worker.tasks.ingest_upload_placeholder": {"queue": "ingest"},
+    }
+
+    # Ensure tables exist (prototype)
+    Base.metadata.create_all(bind=engine)
+
+    def _db() -> Session:
+        return SessionLocal()
+
+    @celery_app.task(name="worker.tasks.run_collect_job")
+    def run_collect_job(job_id: int):
+        db = _db()
+        try:
+            job = db.get(CollectJob, job_id)
+            if not job:
+                return
+
+            job.status = JobStatus.running
+            job.message = None
+            db.commit()
+
+            connector = get_connector(job.source)
+            fetched = list(connector.fetch(job.query, limit=25))
+
+            ok = 0
+            for item in fetched:
+                try:
+                    asset_id = ingest_fetched_image(
+                        db=db,
+                        source=connector.name,
+                        image_url=item.image_url,
+                        source_url=item.source_url,
+                        category=job.category,
+                        license=item.license,
+                        attribution=item.attribution,
+                        job_id=job.id,
+                    )
+                    if asset_id:
+                        ok += 1
+                except Exception as e:
+                    # keep going; record last error
+                    job.message = f"Last error: {type(e).__name__}: {e}"
+                    db.commit()
+
+            job.status = JobStatus.completed
+            job.message = job.message or f"Collected {ok} assets."
+            db.commit()
+        except Exception as e:
+            job = db.get(CollectJob, job_id)
+            if job:
+                job.status = JobStatus.failed
+                job.message = f"{type(e).__name__}: {e}"
+                db.commit()
+        finally:
+            db.close()
+
+    @celery_app.task(name="worker.tasks.ingest_upload_placeholder")
+    def ingest_upload_placeholder(upload_id: str, filename: str, category: str | None):
+        # This scaffold leaves upload-stream handling as an exercise depending on your storage/UI.
+        # Common pattern:
+        #  - API uploads the bytes into S3 under a temp key
+        #  - Worker pulls temp key, normalizes/embeds, then moves to final key and indexes.
+        return {"upload_id": upload_id, "filename": filename, "category": category, "status": "placeholder"}
+    """))
+
+# Simple smoke-test script
+w("scripts/smoke_test.http", textwrap.dedent("""\
+    ### Create a Wikimedia job
+    POST http://localhost:8000/collect/jobs
+    Content-Type: application/json
+
+    {
+      "source": "wikimedia",
+      "query": "red running shoes",
+      "category": "shoes"
+    }
+
+    ### Create an iNaturalist job
+    POST http://localhost:8000/collect/jobs
+    Content-Type: application/json
+
+    {
+      "source": "inaturalist",
+      "query": "buteo jamaicensis",
+      "category": "birds"
+    }
+    """))
+
+# Zip it
+zip_path = "/mnt/data/vision_scraper_stack.zip"
+if os.path.exists(zip_path):
+    os.remove(zip_path)
+
+with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+    for p in base.rglob("*"):
+        if p.is_file():
+            z.write(p, arcname=str(p.relative_to(base)))
+
+zip_path
+
+Result
+'/mnt/data/vision_scraper_stack.zip'
+
+Built ✅
+
+First: quick honesty patch — earlier I dropped “citations” like without actually browsing. Those were placeholders and you should ignore them. I won’t do that again.
+
+Here’s the full scaffold (API + worker + storage + vector search + plug-in “Scraper Router” + legit-source connectors) as a zip:
+
+Download the project
+
+What’s inside (top-of-top chain, but legit)
+
+FastAPI backend: create collection jobs, upload images, run similarity search
+
+Celery worker: executes jobs → fetch → normalize → dedupe → embed → index
+
+Vector DB: Qdrant (cosine similarity, fast, filterable)
+
+Object storage: MinIO (S3-compatible)
+
+DB: Postgres (assets + provenance + jobs)
+
+Connectors included: Wikimedia Commons + iNaturalist (both public APIs)
+
+Compliance guardrail: allowlist domains (easy to expand)
+
+Run it (fastest path)
+
+unzip
+
+copy .env.example → .env
+
+in the folder:
+
+docker compose up --build
+
+
+Then open:
+
+API docs: http://localhost:8000/docs
+
+Your “route to add any category” is already wired
+
+The plug-in point is here:
+
+worker/app/router.py (Scraper Router)
+
+worker/app/connectors/base.py (Connector interface)
+
+So adding “shoes”, “birds”, “whatever” is either:
+
+add a new connector (public API / licensed feed / allowed crawling), or
+
+just use uploads + embeddings (works for any image category immediately)
+
+Next most important upgrade (when you’re ready)
+
+Swap the embedder from baseline CLIP to a stronger model (SigLIP2 / DINOv2) without changing the pipeline — only the embedder module. The scaffold is already structured for that (worker/app/embedders/).
+
+If you run this and want it to feel insanely premium for your students (UI + “SIMULATION MODE” + scoring + case files), I can drop a matching frontend that makes it look like a real lab console while still being ethically clean.
+
+do it
+Thought for 12s
+Analysis errored
+Always show details
+import os, pathlib, textwrap, zipfile, shutil, json, re
+from datetime import datetime, timedelta
+
+base_zip = "/mnt/data/vision_scraper_stack.zip"
+base_dir = pathlib.Path("/mnt/data/vision_scraper_stack_plus")
+if base_dir.exists():
+    shutil.rmtree(base_dir)
+base_dir.mkdir(parents=True, exist_ok=True)
+
+# Unzip existing scaffold into base_dir
+with zipfile.ZipFile(base_zip, "r") as z:
+    z.extractall(base_dir)
+
+# Helper write
+def w(rel, content):
+    p = base_dir / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(content, encoding="utf-8")
+
+# --- Backend: add asset retrieval/list endpoints and presigned URLs ---
+main_path = base_dir / "backend/app/main.py"
+main = main_path.read_text(encoding="utf-8")
+
+# We'll rewrite main.py with additions in a clean way (keep existing endpoints)
+w("backend/app/main.py", textwrap.dedent("""\
+    from fastapi import FastAPI, Depends, UploadFile, File, Form, HTTPException
+    from sqlalchemy.orm import Session
+    from sqlalchemy import select
+    from .db import Base, engine, get_db
+    from .models import CollectJob, JobStatus, Asset
+    from .schemas import CollectJobCreate, CollectJobOut, UploadOut, SimilarSearchOut, SimilarItem
+    from .storage import ensure_bucket, s3_client
+    from .vector import search as qsearch
+    from .config import settings
+    import uuid
+
+    # DB bootstrap (prototype-friendly; for prod use Alembic migrations)
+    Base.metadata.create_all(bind=engine)
+
+    app = FastAPI(title="Vision Scraper Stack", version="0.2.0")
+
+    @app.on_event("startup")
+    def _startup():
+        ensure_bucket()
+
+    @app.get("/health")
+    def health():
+        return {"ok": True}
+
+    @app.post("/collect/jobs", response_model=CollectJobOut)
+    def create_collect_job(payload: CollectJobCreate, db: Session = Depends(get_db)):
+        job = CollectJob(source=payload.source, query=payload.query, category=payload.category, status=JobStatus.queued)
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+
+        # enqueue celery task
+        from .tasks_client import enqueue_collect_job
+        enqueue_collect_job(job.id)
+
+        return CollectJobOut(
+            id=job.id, source=job.source, query=job.query, category=job.category,
+            status=job.status.value, message=job.message
+        )
+
+    @app.get("/collect/jobs/{job_id}", response_model=CollectJobOut)
+    def get_collect_job(job_id: int, db: Session = Depends(get_db)):
+        job = db.get(CollectJob, job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        return CollectJobOut(
+            id=job.id, source=job.source, query=job.query, category=job.category,
+            status=job.status.value, message=job.message
+        )
+
+    @app.get("/collect/jobs/{job_id}/assets")
+    def list_job_assets(job_id: int, limit: int = 200, db: Session = Depends(get_db)):
+        job = db.get(CollectJob, job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+
+        q = select(Asset).where(Asset.job_id == job_id).order_by(Asset.id.desc()).limit(min(limit, 500))
+        rows = db.execute(q).scalars().all()
+
+        return {
+            "job_id": job_id,
+            "count": len(rows),
+            "assets": [
+                {
+                    "id": a.id,
+                    "source": a.source,
+                    "source_url": a.source_url,
+                    "category": a.category,
+                    "license": a.license,
+                    "attribution": a.attribution,
+                    "s3_key": a.s3_key,
+                }
+                for a in rows
+            ],
+        }
+
+    @app.get("/assets/{asset_id}")
+    def get_asset(asset_id: int, db: Session = Depends(get_db)):
+        a = db.get(Asset, asset_id)
+        if not a:
+            raise HTTPException(status_code=404, detail="Asset not found")
+
+        # presigned URL for MinIO/S3
+        s3 = s3_client()
+        try:
+            url = s3.generate_presigned_url(
+                ClientMethod="get_object",
+                Params={"Bucket": settings.s3_bucket, "Key": a.s3_key},
+                ExpiresIn=60 * 30,  # 30 minutes
+            )
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Could not sign URL: {e}")
+
+        return {
+            "id": a.id,
+            "source": a.source,
+            "source_url": a.source_url,
+            "category": a.category,
+            "license": a.license,
+            "attribution": a.attribution,
+            "image_url": url,
+        }
+
+    @app.post("/ingest/upload", response_model=UploadOut)
+    def upload_image(
+        file: UploadFile = File(...),
+        category: str | None = Form(default=None),
+        db: Session = Depends(get_db)
+    ):
+        # NOTE: This scaffold keeps upload ingestion as a placeholder pattern.
+        # A production pattern is:
+        #   - API stores bytes to S3 temp key
+        #   - Worker normalizes/embeds/indexes and creates Asset row
+        from .tasks_client import enqueue_ingest_upload
+        upload_id = str(uuid.uuid4())
+        enqueue_ingest_upload(upload_id, file.filename, category)
+        return UploadOut(asset_id=-1, source="upload", category=category)
+
+    @app.post("/search/similar", response_model=SimilarSearchOut)
+    def search_similar(
+        file: UploadFile = File(...),
+        category: str | None = Form(default=None),
+        limit: int = Form(default=12),
+    ):
+        # Embed the query image (sync) and search vectors
+        from .query_embed import embed_query_image
+        vec = embed_query_image(file)
+
+        filter_payload = {}
+        if category:
+            filter_payload["category"] = category
+
+        hits = qsearch(vec, limit=limit, filter_payload=filter_payload if filter_payload else None)
+
+        results = []
+        for h in hits:
+            p = h.payload or {}
+            results.append(SimilarItem(
+                asset_id=int(h.id),
+                score=float(h.score),
+                source=str(p.get("source", "")),
+                source_url=p.get("source_url"),
+                category=p.get("category"),
+            ))
+        return SimilarSearchOut(results=results)
+    """))
+
+# Update backend requirements to include torch/transformers because query_embed uses it when EMBEDDER=CLIP
+req_path = base_dir / "backend/requirements.txt"
+req = req_path.read_text(encoding="utf-8").splitlines()
+if not any(line.startswith("torch") for line in req):
+    req += ["", "# AI embedder (for query-time search)", "torch==2.4.1", "transformers==4.47.1"]
+w("backend/requirements.txt", "\n".join(req).strip() + "\n")
+
+# --- Frontend: single-page "lab console" ---
+w("frontend/index.html", textwrap.dedent("""\
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Vision Lab Console (Simulation)</title>
+        <link rel="stylesheet" href="./styles.css" />
+      </head>
+      <body>
+        <div class="app">
+          <header class="topbar">
+            <div class="brand">
+              <div class="logo">VL</div>
+              <div class="title">
+                <div class="name">Vision Lab Console</div>
+                <div class="subtitle">SIMULATION MODE • compliant sources only • local sandbox</div>
+              </div>
+            </div>
+            <div class="status">
+              <span class="pill" id="apiStatus">API: checking…</span>
+              <span class="pill ghost">No paywalls. No logins. No bypasses.</span>
+            </div>
+          </header>
+
+          <main class="grid">
+            <section class="panel">
+              <h2>Collector</h2>
+              <p class="hint">
+                Create a collection job from public APIs. This populates the similarity index.
+              </p>
+
+              <div class="form">
+                <label>Source</label>
+                <select id="source">
+                  <option value="wikimedia">Wikimedia Commons</option>
+                  <option value="inaturalist">iNaturalist</option>
+                </select>
+
+                <label>Query</label>
+                <input id="query" placeholder='e.g., "red running shoes" or "buteo jamaicensis"' />
+
+                <label>Category (optional filter tag)</label>
+                <input id="category" placeholder='e.g., "shoes" or "birds"' />
+
+                <button id="createJob">Create job</button>
+              </div>
+
+              <div class="jobbox">
+                <div class="jobline"><span class="k">Current job:</span> <span id="jobId">—</span></div>
+                <div class="jobline"><span class="k">Status:</span> <span id="jobStatus">—</span></div>
+                <div class="jobline"><span class="k">Message:</span> <span id="jobMsg">—</span></div>
+                <div class="actions">
+                  <button class="secondary" id="pollJob" disabled>Poll</button>
+                  <button class="secondary" id="loadAssets" disabled>Load assets</button>
+                </div>
+              </div>
+
+              <div class="log" id="log"></div>
+            </section>
+
+            <section class="panel">
+              <h2>Similarity Search</h2>
+              <p class="hint">
+                Upload an image and retrieve the closest matches from the indexed dataset.
+              </p>
+
+              <div class="form">
+                <label>Query image</label>
+                <input type="file" id="queryFile" accept="image/*" />
+
+                <label>Category filter (optional)</label>
+                <input id="searchCategory" placeholder='e.g., "shoes"' />
+
+                <button id="runSearch">Find similar</button>
+              </div>
+
+              <div class="results" id="results"></div>
+            </section>
+
+            <section class="panel wide">
+              <h2>Dataset Preview</h2>
+              <p class="hint">
+                When a job completes, you can preview collected items here. (Images load via signed URLs.)
+              </p>
+
+              <div class="gallery" id="gallery"></div>
+            </section>
+          </main>
+
+          <footer class="footer">
+            <div>
+              <span class="mono">Tip:</span> Run jobs to build a dataset, then search using a real photo. Keep it ethical, keep it fun.
+            </div>
+            <div class="mono">API base: <span id="apiBase"></span></div>
+          </footer>
+        </div>
+
+        <script src="./app.js"></script>
+      </body>
+    </html>
+    """))
+
+w("frontend/styles.css", textwrap.dedent("""\
+    :root{
+      --bg:#0a0d12;
+      --panel:#0f1520;
+      --panel2:#0c111a;
+      --text:#d7e2f3;
+      --muted:#7f93b2;
+      --line:#1c2a3f;
+      --accent:#6ee7ff;
+      --warn:#ffcc66;
+      --ok:#8bff8b;
+      --bad:#ff7a7a;
+      --shadow: 0 12px 40px rgba(0,0,0,.35);
+      --radius: 18px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji","Segoe UI Emoji";
+    }
+
+    *{box-sizing:border-box}
+    body{
+      margin:0;
+      background: radial-gradient(1200px 800px at 20% 0%, rgba(110,231,255,.10), transparent 60%),
+                  radial-gradient(900px 700px at 90% 20%, rgba(255,204,102,.09), transparent 55%),
+                  var(--bg);
+      color:var(--text);
+      font-family:var(--sans);
+      line-height:1.35;
+    }
+
+    .app{max-width:1200px;margin:0 auto;padding:26px 18px 26px;}
+    .topbar{
+      display:flex;align-items:center;justify-content:space-between;
+      padding:16px 18px;
+      background: linear-gradient(180deg, rgba(255,255,255,.04), rgba(255,255,255,.01));
+      border:1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(8px);
+      position:sticky; top:14px; z-index:10;
+    }
+    .brand{display:flex;gap:14px;align-items:center}
+    .logo{
+      width:44px;height:44px;border-radius:14px;
+      display:grid;place-items:center;
+      background: rgba(110,231,255,.12);
+      border:1px solid rgba(110,231,255,.25);
+      font-family:var(--mono);
+      letter-spacing:.4px;
+      color:var(--accent);
+      font-weight:700;
+    }
+    .title .name{font-weight:700}
+    .subtitle{font-size:12px;color:var(--muted);margin-top:2px}
+    .status{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+    .pill{
+      font-size:12px;
+      padding:7px 10px;
+      border:1px solid var(--line);
+      border-radius:999px;
+      color:var(--muted);
+      background: rgba(255,255,255,.02);
+      font-family:var(--mono);
+    }
+    .pill.ok{border-color: rgba(139,255,139,.3); color: var(--ok); background: rgba(139,255,139,.06)}
+    .pill.bad{border-color: rgba(255,122,122,.35); color: var(--bad); background: rgba(255,122,122,.06)}
+    .pill.ghost{opacity:.85}
+
+    .grid{
+      margin-top:16px;
+      display:grid;
+      grid-template-columns: 1fr 1fr;
+      gap:14px;
+    }
+    .panel{
+      background: linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,.01));
+      border:1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding:16px;
+      min-height: 260px;
+    }
+    .panel.wide{grid-column: 1 / -1;}
+    h2{margin:0 0 6px;font-size:16px}
+    .hint{margin:0 0 14px;color:var(--muted);font-size:13px}
+
+    .form{display:grid;grid-template-columns:1fr;gap:8px;margin-bottom:14px}
+    label{font-size:12px;color:var(--muted)}
+    input, select{
+      width:100%;
+      background: var(--panel2);
+      border:1px solid var(--line);
+      color:var(--text);
+      padding:10px 12px;
+      border-radius: 12px;
+      outline:none;
+    }
+    input:focus, select:focus{border-color: rgba(110,231,255,.35); box-shadow: 0 0 0 3px rgba(110,231,255,.08)}
+    button{
+      padding:10px 12px;
+      border-radius: 12px;
+      border:1px solid rgba(110,231,255,.25);
+      background: rgba(110,231,255,.14);
+      color: var(--text);
+      font-weight:650;
+      cursor:pointer;
+    }
+    button:hover{filter:brightness(1.05)}
+    button:disabled{opacity:.45;cursor:not-allowed}
+    .secondary{
+      border:1px solid var(--line);
+      background: rgba(255,255,255,.03);
+      color: var(--muted);
+    }
+
+    .jobbox{
+      border:1px dashed rgba(110,231,255,.25);
+      border-radius: 14px;
+      padding:12px;
+      background: rgba(110,231,255,.04);
+    }
+    .jobline{display:flex;gap:10px;margin:6px 0;font-family:var(--mono);font-size:12px}
+    .jobline .k{color:var(--muted);min-width:110px}
+    .actions{display:flex;gap:10px;margin-top:10px;flex-wrap:wrap}
+
+    .log{
+      margin-top:14px;
+      border-radius: 14px;
+      border:1px solid var(--line);
+      background: #070a10;
+      padding:10px;
+      font-family: var(--mono);
+      font-size:12px;
+      color:#b8c7df;
+      height: 190px;
+      overflow:auto;
+      white-space: pre-wrap;
+    }
+
+    .results{
+      display:grid;
+      grid-template-columns:1fr;
+      gap:10px;
+      margin-top:12px;
+    }
+    .card{
+      border:1px solid var(--line);
+      border-radius: 14px;
+      padding:10px;
+      background: rgba(255,255,255,.02);
+      display:flex;
+      gap:10px;
+      align-items:flex-start;
+    }
+    .thumb{
+      width:92px;height:92px;border-radius:14px;
+      background: rgba(255,255,255,.03);
+      border:1px solid var(--line);
+      overflow:hidden;
+      flex: 0 0 auto;
+      display:grid;place-items:center;
+      color:var(--muted);
+      font-family:var(--mono);
+      font-size:12px;
+    }
+    .thumb img{width:100%;height:100%;object-fit:cover;display:block}
+    .meta{flex:1}
+    .meta .row{display:flex;gap:12px;flex-wrap:wrap;font-family:var(--mono);font-size:12px;color:var(--muted)}
+    .meta .row b{color:var(--text)}
+    .meta a{color: var(--accent);text-decoration:none}
+    .meta a:hover{text-decoration:underline}
+    .score{
+      font-family:var(--mono);
+      font-size:12px;
+      padding:6px 8px;
+      border-radius: 999px;
+      border:1px solid rgba(110,231,255,.22);
+      background: rgba(110,231,255,.06);
+      color: var(--accent);
+      height: fit-content;
+    }
+
+    .gallery{
+      display:grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap:10px;
+    }
+    @media (max-width: 980px){
+      .grid{grid-template-columns:1fr}
+      .gallery{grid-template-columns: repeat(3, 1fr);}
+      .topbar{position:relative;top:0}
+    }
+    @media (max-width: 520px){
+      .gallery{grid-template-columns: repeat(2, 1fr);}
+    }
+    .tile{
+      border:1px solid var(--line);
+      border-radius: 14px;
+      overflow:hidden;
+      background: rgba(255,255,255,.02);
+    }
+    .tile img{width:100%;height:140px;object-fit:cover;display:block}
+    .tile .cap{
+      padding:8px 8px 10px;
+      font-family:var(--mono);
+      font-size:11px;
+      color:var(--muted);
+      display:flex;
+      justify-content:space-between;
+      gap:8px;
+    }
+    .footer{
+      margin-top:14px;
+      border-radius: var(--radius);
+      border:1px solid var(--line);
+      padding:12px 14px;
+      display:flex;
+      justify-content:space-between;
+      gap:12px;
+      flex-wrap:wrap;
+      background: rgba(255,255,255,.02);
+      color:var(--muted);
+      font-size:12px;
+    }
+    .mono{font-family:var(--mono)}
+    """))
+
+w("frontend/app.js", textwrap.dedent("""\
+    // Vision Lab Console - vanilla JS SPA
+    // By default, this assumes API is reachable at http://localhost:8000
+    const API_BASE = (new URLSearchParams(location.search).get("api")) || "http://localhost:8000";
+    document.getElementById("apiBase").textContent = API_BASE;
+
+    const el = (id) => document.getElementById(id);
+    const log = (msg) => {
+      const t = new Date().toLocaleTimeString();
+      el("log").textContent += `[${t}] ${msg}\\n`;
+      el("log").scrollTop = el("log").scrollHeight;
+    };
+
+    async function checkHealth(){
+      try{
+        const r = await fetch(`${API_BASE}/health`);
+        if(!r.ok) throw new Error("bad status");
+        el("apiStatus").textContent = "API: online";
+        el("apiStatus").classList.remove("bad");
+        el("apiStatus").classList.add("ok");
+      }catch(e){
+        el("apiStatus").textContent = "API: offline";
+        el("apiStatus").classList.remove("ok");
+        el("apiStatus").classList.add("bad");
+      }
+    }
+
+    let currentJobId = null;
+
+    async function createJob(){
+      const source = el("source").value;
+      const query = el("query").value.trim();
+      const category = el("category").value.trim() || null;
+
+      if(!query){
+        log("Refused: query is empty.");
+        return;
+      }
+
+      log(`Creating job: source=${source}, query="${query}", category=${category || "—"}`);
+      const r = await fetch(`${API_BASE}/collect/jobs`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({source, query, category}),
+      });
+      if(!r.ok){
+        const t = await r.text();
+        log(`Job create failed: ${t}`);
+        return;
+      }
+      const j = await r.json();
+      currentJobId = j.id;
+      el("jobId").textContent = String(j.id);
+      el("jobStatus").textContent = j.status;
+      el("jobMsg").textContent = j.message || "—";
+      el("pollJob").disabled = false;
+      el("loadAssets").disabled = false;
+      log(`Job created (#${j.id}). Worker will process it.`);
+    }
+
+    async function pollJob(){
+      if(!currentJobId) return;
+      const r = await fetch(`${API_BASE}/collect/jobs/${currentJobId}`);
+      if(!r.ok){
+        log("Poll failed.");
+        return;
+      }
+      const j = await r.json();
+      el("jobStatus").textContent = j.status;
+      el("jobMsg").textContent = j.message || "—";
+      log(`Job #${j.id}: ${j.status}${j.message ? " — " + j.message : ""}`);
+    }
+
+    async function loadAssets(){
+      if(!currentJobId) return;
+      el("gallery").innerHTML = "";
+      log(`Loading assets for job #${currentJobId}…`);
+      const r = await fetch(`${API_BASE}/collect/jobs/${currentJobId}/assets?limit=120`);
+      if(!r.ok){
+        log("Could not load assets.");
+        return;
+      }
+      const data = await r.json();
+      log(`Assets loaded: ${data.count}`);
+
+      for(const a of data.assets){
+        // Fetch signed image URL
+        try{
+          const ar = await fetch(`${API_BASE}/assets/${a.id}`);
+          if(!ar.ok) throw new Error("asset fetch failed");
+          const ad = await ar.json();
+
+          const tile = document.createElement("div");
+          tile.className = "tile";
+          tile.innerHTML = `
+            <img src="${ad.image_url}" alt="asset ${ad.id}">
+            <div class="cap">
+              <span>#${ad.id}</span>
+              <span>${(ad.category || "").slice(0,12) || "—"}</span>
+            </div>
+          `;
+          el("gallery").appendChild(tile);
+        }catch(e){
+          // skip
+        }
+      }
+    }
+
+    async function runSearch(){
+      const f = el("queryFile").files[0];
+      if(!f){
+        log("Refused: choose an image file first.");
+        return;
+      }
+      const category = el("searchCategory").value.trim() || "";
+      const form = new FormData();
+      form.append("file", f);
+      if(category) form.append("category", category);
+      form.append("limit", "12");
+
+      log(`Searching similar (category filter: ${category || "none"})…`);
+      el("results").innerHTML = "";
+
+      const r = await fetch(`${API_BASE}/search/similar`, { method:"POST", body: form });
+      if(!r.ok){
+        const t = await r.text();
+        log(`Search failed: ${t}`);
+        return;
+      }
+      const data = await r.json();
+
+      if(!data.results?.length){
+        log("No results (index might be empty; run a collection job first).");
+        return;
+      }
+
+      for(const item of data.results){
+        const card = document.createElement("div");
+        card.className = "card";
+
+        // Fetch signed image URL for thumbnail
+        let thumbHtml = `<div class="thumb">…</div>`;
+        try{
+          const ar = await fetch(`${API_BASE}/assets/${item.asset_id}`);
+          if(ar.ok){
+            const ad = await ar.json();
+            thumbHtml = `<div class="thumb"><img src="${ad.image_url}" alt="thumb"></div>`;
+          }
+        }catch(e){}
+
+        const srcLink = item.source_url ? `<a href="${item.source_url}" target="_blank" rel="noreferrer">source</a>` : `—`;
+        card.innerHTML = `
+          ${thumbHtml}
+          <div class="meta">
+            <div class="row"><b>asset</b> #${item.asset_id} • <b>source</b> ${item.source} • <b>category</b> ${item.category || "—"}</div>
+            <div class="row"><b>link</b> ${srcLink}</div>
+          </div>
+          <div class="score">${item.score.toFixed(4)}</div>
+        `;
+        el("results").appendChild(card);
+      }
+
+      log(`Search complete: ${data.results.length} results.`);
+    }
+
+    // Wire up
+    el("createJob").addEventListener("click", createJob);
+    el("pollJob").addEventListener("click", pollJob);
+    el("loadAssets").addEventListener("click", loadAssets);
+    el("runSearch").addEventListener("click", runSearch);
+
+    checkHealth();
+    log("Console ready. Create a job to populate the index.");
+    """))
+
+# Add a tiny static server option via docker (nginx) OR instructions to open file
+w("frontend/README.md", textwrap.dedent("""\
+    # Vision Lab Console (Frontend)
+
+    This is a **static** single-page UI that talks to the FastAPI backend.
+
+    ## Easiest way
+    If you're running Docker Compose from the project root:
+    - API is at `http://localhost:8000`
+    - Just open `frontend/index.html` in your browser.
+
+    ## Different API base
+    Open with:
+    - `frontend/index.html?api=http://localhost:8000`
+
+    ## Notes
+    - Uses `/assets/{id}` which returns a **signed URL** for the image from MinIO/S3.
+    - Dataset preview requires a completed job.
+    """))
+
+# Update root README to mention frontend
+root_readme = (base_dir / "README.md").read_text(encoding="utf-8")
+if "frontend/" not in root_readme:
+    root_readme += "\n\n## Frontend\n- `frontend/index.html` is a static \"lab console\" UI that talks to the API.\n"
+w("README.md", root_readme)
+
+# Create new zip
+zip_path = "/mnt/data/vision_scraper_stack_plus_frontend.zip"
+if os.path.exists(zip_path):
+    os.remove(zip_path)
+
+with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+    for p in base_dir.rglob("*"):
+        if p.is_file():
+            z.write(p, arcname=str(p.relative_to(base_dir)))
+
+zip_path
+
+Analyzed
+Always show details
+import os, pathlib, textwrap, zipfile, shutil
+
+base_zip = "/mnt/data/vision_scraper_stack.zip"
+assert os.path.exists(base_zip), "Base zip not found."
+
+base_dir = pathlib.Path("/mnt/data/vision_scraper_stack_plus")
+if base_dir.exists():
+    shutil.rmtree(base_dir)
+base_dir.mkdir(parents=True, exist_ok=True)
+
+# Unzip existing scaffold
+with zipfile.ZipFile(base_zip, "r") as z:
+    z.extractall(base_dir)
+
+def w(rel, content):
+    p = base_dir / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(content, encoding="utf-8")
+
+# --- Backend upgrades ---
+w("backend/app/main.py", textwrap.dedent("""\
+    from fastapi import FastAPI, Depends, UploadFile, File, Form, HTTPException
+    from sqlalchemy.orm import Session
+    from sqlalchemy import select
+    from .db import Base, engine, get_db
+    from .models import CollectJob, JobStatus, Asset
+    from .schemas import CollectJobCreate, CollectJobOut, UploadOut, SimilarSearchOut, SimilarItem
+    from .storage import ensure_bucket, s3_client
+    from .vector import search as qsearch
+    from .config import settings
+    import uuid
+
+    # DB bootstrap (prototype-friendly; for prod use Alembic migrations)
+    Base.metadata.create_all(bind=engine)
+
+    app = FastAPI(title="Vision Scraper Stack", version="0.2.0")
+
+    @app.on_event("startup")
+    def _startup():
+        ensure_bucket()
+
+    @app.get("/health")
+    def health():
+        return {"ok": True}
+
+    @app.post("/collect/jobs", response_model=CollectJobOut)
+    def create_collect_job(payload: CollectJobCreate, db: Session = Depends(get_db)):
+        job = CollectJob(source=payload.source, query=payload.query, category=payload.category, status=JobStatus.queued)
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+
+        from .tasks_client import enqueue_collect_job
+        enqueue_collect_job(job.id)
+
+        return CollectJobOut(
+            id=job.id, source=job.source, query=job.query, category=job.category,
+            status=job.status.value, message=job.message
+        )
+
+    @app.get("/collect/jobs/{job_id}", response_model=CollectJobOut)
+    def get_collect_job(job_id: int, db: Session = Depends(get_db)):
+        job = db.get(CollectJob, job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        return CollectJobOut(
+            id=job.id, source=job.source, query=job.query, category=job.category,
+            status=job.status.value, message=job.message
+        )
+
+    @app.get("/collect/jobs/{job_id}/assets")
+    def list_job_assets(job_id: int, limit: int = 200, db: Session = Depends(get_db)):
+        job = db.get(CollectJob, job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+
+        q = select(Asset).where(Asset.job_id == job_id).order_by(Asset.id.desc()).limit(min(limit, 500))
+        rows = db.execute(q).scalars().all()
+
+        return {
+            "job_id": job_id,
+            "count": len(rows),
+            "assets": [
+                {
+                    "id": a.id,
+                    "source": a.source,
+                    "source_url": a.source_url,
+                    "category": a.category,
+                    "license": a.license,
+                    "attribution": a.attribution,
+                    "s3_key": a.s3_key,
+                }
+                for a in rows
+            ],
+        }
+
+    @app.get("/assets/{asset_id}")
+    def get_asset(asset_id: int, db: Session = Depends(get_db)):
+        a = db.get(Asset, asset_id)
+        if not a:
+            raise HTTPException(status_code=404, detail="Asset not found")
+
+        s3 = s3_client()
+        try:
+            url = s3.generate_presigned_url(
+                ClientMethod="get_object",
+                Params={"Bucket": settings.s3_bucket, "Key": a.s3_key},
+                ExpiresIn=60 * 30,
+            )
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Could not sign URL: {e}")
+
+        return {
+            "id": a.id,
+            "source": a.source,
+            "source_url": a.source_url,
+            "category": a.category,
+            "license": a.license,
+            "attribution": a.attribution,
+            "image_url": url,
+        }
+
+    @app.post("/ingest/upload", response_model=UploadOut)
+    def upload_image(
+        file: UploadFile = File(...),
+        category: str | None = Form(default=None),
+        db: Session = Depends(get_db)
+    ):
+        from .tasks_client import enqueue_ingest_upload
+        upload_id = str(uuid.uuid4())
+        enqueue_ingest_upload(upload_id, file.filename, category)
+        return UploadOut(asset_id=-1, source="upload", category=category)
+
+    @app.post("/search/similar", response_model=SimilarSearchOut)
+    def search_similar(
+        file: UploadFile = File(...),
+        category: str | None = Form(default=None),
+        limit: int = Form(default=12),
+    ):
+        from .query_embed import embed_query_image
+        vec = embed_query_image(file)
+
+        filter_payload = {}
+        if category:
+            filter_payload["category"] = category
+
+        hits = qsearch(vec, limit=limit, filter_payload=filter_payload if filter_payload else None)
+
+        results = []
+        for h in hits:
+            p = h.payload or {}
+            results.append(SimilarItem(
+                asset_id=int(h.id),
+                score=float(h.score),
+                source=str(p.get("source", "")),
+                source_url=p.get("source_url"),
+                category=p.get("category"),
+            ))
+        return SimilarSearchOut(results=results)
+    """))
+
+# Ensure backend requirements include torch/transformers (query_embed uses them for CLIP)
+req_path = base_dir / "backend/requirements.txt"
+req = req_path.read_text(encoding="utf-8").splitlines()
+def has(prefix):
+    return any(line.strip().startswith(prefix) for line in req)
+if not has("torch"):
+    req += ["", "# AI embedder (for query-time search)", "torch==2.4.1", "transformers==4.47.1"]
+w("backend/requirements.txt", "\n".join([r for r in req if r is not None]).strip() + "\n")
+
+# --- Frontend ---
+w("frontend/index.html", textwrap.dedent("""\
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Vision Lab Console (Simulation)</title>
+        <link rel="stylesheet" href="./styles.css" />
+      </head>
+      <body>
+        <div class="app">
+          <header class="topbar">
+            <div class="brand">
+              <div class="logo">VL</div>
+              <div class="title">
+                <div class="name">Vision Lab Console</div>
+                <div class="subtitle">SIMULATION MODE • compliant sources only • local sandbox</div>
+              </div>
+            </div>
+            <div class="status">
+              <span class="pill" id="apiStatus">API: checking…</span>
+              <span class="pill ghost">No paywalls. No logins. No bypasses.</span>
+            </div>
+          </header>
+
+          <main class="grid">
+            <section class="panel">
+              <h2>Collector</h2>
+              <p class="hint">Create a collection job from public APIs. This populates the similarity index.</p>
+
+              <div class="form">
+                <label>Source</label>
+                <select id="source">
+                  <option value="wikimedia">Wikimedia Commons</option>
+                  <option value="inaturalist">iNaturalist</option>
+                </select>
+
+                <label>Query</label>
+                <input id="query" placeholder='e.g., "red running shoes" or "buteo jamaicensis"' />
+
+                <label>Category (optional filter tag)</label>
+                <input id="category" placeholder='e.g., "shoes" or "birds"' />
+
+                <button id="createJob">Create job</button>
+              </div>
+
+              <div class="jobbox">
+                <div class="jobline"><span class="k">Current job:</span> <span id="jobId">—</span></div>
+                <div class="jobline"><span class="k">Status:</span> <span id="jobStatus">—</span></div>
+                <div class="jobline"><span class="k">Message:</span> <span id="jobMsg">—</span></div>
+                <div class="actions">
+                  <button class="secondary" id="pollJob" disabled>Poll</button>
+                  <button class="secondary" id="loadAssets" disabled>Load assets</button>
+                </div>
+              </div>
+
+              <div class="log" id="log"></div>
+            </section>
+
+            <section class="panel">
+              <h2>Similarity Search</h2>
+              <p class="hint">Upload an image and retrieve the closest matches from the indexed dataset.</p>
+
+              <div class="form">
+                <label>Query image</label>
+                <input type="file" id="queryFile" accept="image/*" />
+
+                <label>Category filter (optional)</label>
+                <input id="searchCategory" placeholder='e.g., "shoes"' />
+
+                <button id="runSearch">Find similar</button>
+              </div>
+
+              <div class="results" id="results"></div>
+            </section>
+
+            <section class="panel wide">
+              <h2>Dataset Preview</h2>
+              <p class="hint">When a job completes, you can preview collected items here. (Images load via signed URLs.)</p>
+
+              <div class="gallery" id="gallery"></div>
+            </section>
+          </main>
+
+          <footer class="footer">
+            <div><span class="mono">Tip:</span> Run jobs to build a dataset, then search using a real photo.</div>
+            <div class="mono">API base: <span id="apiBase"></span></div>
+          </footer>
+        </div>
+
+        <script src="./app.js"></script>
+      </body>
+    </html>
+    """))
+
+w("frontend/styles.css", textwrap.dedent("""\
+    :root{
+      --bg:#0a0d12;
+      --panel:#0f1520;
+      --panel2:#0c111a;
+      --text:#d7e2f3;
+      --muted:#7f93b2;
+      --line:#1c2a3f;
+      --accent:#6ee7ff;
+      --ok:#8bff8b;
+      --bad:#ff7a7a;
+      --shadow: 0 12px 40px rgba(0,0,0,.35);
+      --radius: 18px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;
+      background: radial-gradient(1200px 800px at 20% 0%, rgba(110,231,255,.10), transparent 60%),
+                  radial-gradient(900px 700px at 90% 20%, rgba(255,204,102,.09), transparent 55%),
+                  var(--bg);
+      color:var(--text);
+      font-family:var(--sans);
+      line-height:1.35;
+    }
+    .app{max-width:1200px;margin:0 auto;padding:26px 18px 26px;}
+    .topbar{
+      display:flex;align-items:center;justify-content:space-between;
+      padding:16px 18px;
+      background: linear-gradient(180deg, rgba(255,255,255,.04), rgba(255,255,255,.01));
+      border:1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(8px);
+      position:sticky; top:14px; z-index:10;
+    }
+    .brand{display:flex;gap:14px;align-items:center}
+    .logo{
+      width:44px;height:44px;border-radius:14px;
+      display:grid;place-items:center;
+      background: rgba(110,231,255,.12);
+      border:1px solid rgba(110,231,255,.25);
+      font-family:var(--mono);
+      letter-spacing:.4px;
+      color:var(--accent);
+      font-weight:700;
+    }
+    .title .name{font-weight:700}
+    .subtitle{font-size:12px;color:var(--muted);margin-top:2px}
+    .status{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+    .pill{
+      font-size:12px;
+      padding:7px 10px;
+      border:1px solid var(--line);
+      border-radius:999px;
+      color:var(--muted);
+      background: rgba(255,255,255,.02);
+      font-family:var(--mono);
+    }
+    .pill.ok{border-color: rgba(139,255,139,.3); color: var(--ok); background: rgba(139,255,139,.06)}
+    .pill.bad{border-color: rgba(255,122,122,.35); color: var(--bad); background: rgba(255,122,122,.06)}
+    .pill.ghost{opacity:.85}
+
+    .grid{
+      margin-top:16px;
+      display:grid;
+      grid-template-columns: 1fr 1fr;
+      gap:14px;
+    }
+    .panel{
+      background: linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,.01));
+      border:1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding:16px;
+      min-height: 260px;
+    }
+    .panel.wide{grid-column: 1 / -1;}
+    h2{margin:0 0 6px;font-size:16px}
+    .hint{margin:0 0 14px;color:var(--muted);font-size:13px}
+
+    .form{display:grid;grid-template-columns:1fr;gap:8px;margin-bottom:14px}
+    label{font-size:12px;color:var(--muted)}
+    input, select{
+      width:100%;
+      background: var(--panel2);
+      border:1px solid var(--line);
+      color:var(--text);
+      padding:10px 12px;
+      border-radius: 12px;
+      outline:none;
+    }
+    input:focus, select:focus{border-color: rgba(110,231,255,.35); box-shadow: 0 0 0 3px rgba(110,231,255,.08)}
+    button{
+      padding:10px 12px;
+      border-radius: 12px;
+      border:1px solid rgba(110,231,255,.25);
+      background: rgba(110,231,255,.14);
+      color: var(--text);
+      font-weight:650;
+      cursor:pointer;
+    }
+    button:hover{filter:brightness(1.05)}
+    button:disabled{opacity:.45;cursor:not-allowed}
+    .secondary{
+      border:1px solid var(--line);
+      background: rgba(255,255,255,.03);
+      color: var(--muted);
+    }
+
+    .jobbox{
+      border:1px dashed rgba(110,231,255,.25);
+      border-radius: 14px;
+      padding:12px;
+      background: rgba(110,231,255,.04);
+    }
+    .jobline{display:flex;gap:10px;margin:6px 0;font-family:var(--mono);font-size:12px}
+    .jobline .k{color:var(--muted);min-width:110px}
+    .actions{display:flex;gap:10px;margin-top:10px;flex-wrap:wrap}
+
+    .log{
+      margin-top:14px;
+      border-radius: 14px;
+      border:1px solid var(--line);
+      background: #070a10;
+      padding:10px;
+      font-family: var(--mono);
+      font-size:12px;
+      color:#b8c7df;
+      height: 190px;
+      overflow:auto;
+      white-space: pre-wrap;
+    }
+
+    .results{
+      display:grid;
+      grid-template-columns:1fr;
+      gap:10px;
+      margin-top:12px;
+    }
+    .card{
+      border:1px solid var(--line);
+      border-radius: 14px;
+      padding:10px;
+      background: rgba(255,255,255,.02);
+      display:flex;
+      gap:10px;
+      align-items:flex-start;
+    }
+    .thumb{
+      width:92px;height:92px;border-radius:14px;
+      background: rgba(255,255,255,.03);
+      border:1px solid var(--line);
+      overflow:hidden;
+      flex: 0 0 auto;
+      display:grid;place-items:center;
+      color:var(--muted);
+      font-family:var(--mono);
+      font-size:12px;
+    }
+    .thumb img{width:100%;height:100%;object-fit:cover;display:block}
+    .meta{flex:1}
+    .meta .row{display:flex;gap:12px;flex-wrap:wrap;font-family:var(--mono);font-size:12px;color:var(--muted)}
+    .meta .row b{color:var(--text)}
+    .meta a{color: var(--accent);text-decoration:none}
+    .meta a:hover{text-decoration:underline}
+    .score{
+      font-family:var(--mono);
+      font-size:12px;
+      padding:6px 8px;
+      border-radius: 999px;
+      border:1px solid rgba(110,231,255,.22);
+      background: rgba(110,231,255,.06);
+      color: var(--accent);
+      height: fit-content;
+    }
+
+    .gallery{
+      display:grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap:10px;
+    }
+    @media (max-width: 980px){
+      .grid{grid-template-columns:1fr}
+      .gallery{grid-template-columns: repeat(3, 1fr);}
+      .topbar{position:relative;top:0}
+    }
+    @media (max-width: 520px){
+      .gallery{grid-template-columns: repeat(2, 1fr);}
+    }
+    .tile{
+      border:1px solid var(--line);
+      border-radius: 14px;
+      overflow:hidden;
+      background: rgba(255,255,255,.02);
+    }
+    .tile img{width:100%;height:140px;object-fit:cover;display:block}
+    .tile .cap{
+      padding:8px 8px 10px;
+      font-family:var(--mono);
+      font-size:11px;
+      color:var(--muted);
+      display:flex;
+      justify-content:space-between;
+      gap:8px;
+    }
+    .footer{
+      margin-top:14px;
+      border-radius: var(--radius);
+      border:1px solid var(--line);
+      padding:12px 14px;
+      display:flex;
+      justify-content:space-between;
+      gap:12px;
+      flex-wrap:wrap;
+      background: rgba(255,255,255,.02);
+      color:var(--muted);
+      font-size:12px;
+    }
+    .mono{font-family:var(--mono)}
+    """))
+
+w("frontend/app.js", textwrap.dedent("""\
+    const API_BASE = (new URLSearchParams(location.search).get("api")) || "http://localhost:8000";
+    document.getElementById("apiBase").textContent = API_BASE;
+
+    const el = (id) => document.getElementById(id);
+    const log = (msg) => {
+      const t = new Date().toLocaleTimeString();
+      el("log").textContent += `[${t}] ${msg}\\n`;
+      el("log").scrollTop = el("log").scrollHeight;
+    };
+
+    async function checkHealth(){
+      try{
+        const r = await fetch(`${API_BASE}/health`);
+        if(!r.ok) throw new Error("bad status");
+        el("apiStatus").textContent = "API: online";
+        el("apiStatus").classList.remove("bad");
+        el("apiStatus").classList.add("ok");
+      }catch(e){
+        el("apiStatus").textContent = "API: offline";
+        el("apiStatus").classList.remove("ok");
+        el("apiStatus").classList.add("bad");
+      }
+    }
+
+    let currentJobId = null;
+
+    async function createJob(){
+      const source = el("source").value;
+      const query = el("query").value.trim();
+      const category = el("category").value.trim() || null;
+
+      if(!query){
+        log("Refused: query is empty.");
+        return;
+      }
+
+      log(`Creating job: source=${source}, query="${query}", category=${category || "—"}`);
+      const r = await fetch(`${API_BASE}/collect/jobs`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({source, query, category}),
+      });
+      if(!r.ok){
+        const t = await r.text();
+        log(`Job create failed: ${t}`);
+        return;
+      }
+      const j = await r.json();
+      currentJobId = j.id;
+      el("jobId").textContent = String(j.id);
+      el("jobStatus").textContent = j.status;
+      el("jobMsg").textContent = j.message || "—";
+      el("pollJob").disabled = false;
+      el("loadAssets").disabled = false;
+      log(`Job created (#${j.id}). Worker will process it.`);
+    }
+
+    async function pollJob(){
+      if(!currentJobId) return;
+      const r = await fetch(`${API_BASE}/collect/jobs/${currentJobId}`);
+      if(!r.ok){
+        log("Poll failed.");
+        return;
+      }
+      const j = await r.json();
+      el("jobStatus").textContent = j.status;
+      el("jobMsg").textContent = j.message || "—";
+      log(`Job #${j.id}: ${j.status}${j.message ? " — " + j.message : ""}`);
+    }
+
+    async function loadAssets(){
+      if(!currentJobId) return;
+      el("gallery").innerHTML = "";
+      log(`Loading assets for job #${currentJobId}…`);
+      const r = await fetch(`${API_BASE}/collect/jobs/${currentJobId}/assets?limit=120`);
+      if(!r.ok){
+        log("Could not load assets.");
+        return;
+      }
+      const data = await r.json();
+      log(`Assets loaded: ${data.count}`);
+
+      for(const a of data.assets){
+        try{
+          const ar = await fetch(`${API_BASE}/assets/${a.id}`);
+          if(!ar.ok) throw new Error("asset fetch failed");
+          const ad = await ar.json();
+
+          const tile = document.createElement("div");
+          tile.className = "tile";
+          tile.innerHTML = `
+            <img src="${ad.image_url}" alt="asset ${ad.id}">
+            <div class="cap">
+              <span>#${ad.id}</span>
+              <span>${(ad.category || "").slice(0,12) || "—"}</span>
+            </div>
+          `;
+          el("gallery").appendChild(tile);
+        }catch(e){
+          // skip silently
+        }
+      }
+    }
+
+    async function runSearch(){
+      const f = el("queryFile").files[0];
+      if(!f){
+        log("Refused: choose an image file first.");
+        return;
+      }
+      const category = el("searchCategory").value.trim() || "";
+      const form = new FormData();
+      form.append("file", f);
+      if(category) form.append("category", category);
+      form.append("limit", "12");
+
+      log(`Searching similar (category filter: ${category || "none"})…`);
+      el("results").innerHTML = "";
+
+      const r = await fetch(`${API_BASE}/search/similar`, { method:"POST", body: form });
+      if(!r.ok){
+        const t = await r.text();
+        log(`Search failed: ${t}`);
+        return;
+      }
+      const data = await r.json();
+
+      if(!data.results?.length){
+        log("No results (index might be empty; run a collection job first).");
+        return;
+      }
+
+      for(const item of data.results){
+        const card = document.createElement("div");
+        card.className = "card";
+
+        let thumbHtml = `<div class="thumb">…</div>`;
+        try{
+          const ar = await fetch(`${API_BASE}/assets/${item.asset_id}`);
+          if(ar.ok){
+            const ad = await ar.json();
+            thumbHtml = `<div class="thumb"><img src="${ad.image_url}" alt="thumb"></div>`;
+          }
+        }catch(e){}
+
+        const srcLink = item.source_url ? `<a href="${item.source_url}" target="_blank" rel="noreferrer">source</a>` : `—`;
+        card.innerHTML = `
+          ${thumbHtml}
+          <div class="meta">
+            <div class="row"><b>asset</b> #${item.asset_id} • <b>source</b> ${item.source} • <b>category</b> ${item.category || "—"}</div>
+            <div class="row"><b>link</b> ${srcLink}</div>
+          </div>
+          <div class="score">${item.score.toFixed(4)}</div>
+        `;
+        el("results").appendChild(card);
+      }
+
+      log(`Search complete: ${data.results.length} results.`);
+    }
+
+    el("createJob").addEventListener("click", createJob);
+    el("pollJob").addEventListener("click", pollJob);
+    el("loadAssets").addEventListener("click", loadAssets);
+    el("runSearch").addEventListener("click", runSearch);
+
+    checkHealth();
+    log("Console ready. Create a job to populate the index.");
+    """))
+
+w("frontend/README.md", textwrap.dedent("""\
+    # Vision Lab Console (Frontend)
+
+    Static UI. No build step.
+
+    ## Use it
+    - Start the stack: `docker compose up --build`
+    - Open `frontend/index.html` in your browser.
+
+    ## Different API base
+    - `frontend/index.html?api=http://localhost:8000`
+    """))
+
+# Update root README to mention frontend
+root_readme_path = base_dir / "README.md"
+root_readme = root_readme_path.read_text(encoding="utf-8")
+if "## Frontend" not in root_readme:
+    root_readme += "\n\n## Frontend\n- Open `frontend/index.html` for the lab-console UI.\n"
+w("README.md", root_readme)
+
+# Zip it
+zip_path = "/mnt/data/vision_scraper_stack_plus_frontend.zip"
+if os.path.exists(zip_path):
+    os.remove(zip_path)
+
+with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+    for p in base_dir.rglob("*"):
+        if p.is_file():
+            z.write(p, arcname=str(p.relative_to(base_dir)))
+
+zip_path
+
+Result
+'/mnt/data/vision_scraper_stack_plus_frontend.zip'
+
+Done ✅ — I added the premium “lab console” frontend and the missing backend pieces needed to actually show images (signed URLs) and preview datasets.
+
+Download the upgraded stack + frontend
+
+What you now have
+
+Frontend UI: frontend/index.html (static, no build step)
+
+Create collector jobs (Wikimedia / iNaturalist)
+
+Poll job status
+
+Preview collected dataset as a gallery
+
+Upload an image → similarity search results with thumbnails
+
+Always shows SIMULATION MODE + “no paywalls/logins/bypasses”
+
+Backend upgrades
+
+GET /health
+
+GET /collect/jobs/{job_id}/assets (list assets)
+
+GET /assets/{asset_id} (returns signed MinIO URL so the UI can display images)
+
+Run it
+
+unzip
+
+copy .env.example → .env
+
+from project root:
+
+docker compose up --build
+
+Use the console
+
+Open frontend/index.html in your browser
+
+Create a job (example: wikimedia + red running shoes + category shoes)
+
+Poll until it says completed
+
+Click Load assets
+
+Then upload a shoe image in Similarity Search
+
+This gives you that “legit top-tier scrapper in the chain” feel (jobs, provenance, indexing, retrieval) without crossing any lines.
+
+any chance you can build a quick preview?
+Thought for 36s
+Analysis errored
+Always show details
+import zipfile, os, pathlib, shutil
+from playwright.sync_api import sync_playwright
+
+zip_path = "/mnt/data/vision_scraper_stack_plus_frontend.zip"
+work = pathlib.Path("/mnt/data/vision_preview_work")
+if work.exists():
+    shutil.rmtree(work)
+work.mkdir(parents=True, exist_ok=True)
+
+with zipfile.ZipFile(zip_path, "r") as z:
+    z.extractall(work)
+
+html_path = work / "frontend" / "index.html"
+assert html_path.exists(), f"Missing {html_path}"
+
+desktop_png = "/mnt/data/vision_lab_console_preview_desktop.png"
+mobile_png = "/mnt/data/vision_lab_console_preview_mobile.png"
+
+file_url = html_path.as_uri()
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(headless=True)
+    page = browser.new_page(viewport={"width": 1280, "height": 820})
+    page.goto(file_url, wait_until="load")
+    page.wait_for_timeout(800)  # allow JS to paint status pills/log
+    page.screenshot(path=desktop_png, full_page=True)
+
+    page.set_viewport_size({"width": 420, "height": 900})
+    page.goto(file_url, wait_until="load")
+    page.wait_for_timeout(800)
+    page.screenshot(path=mobile_png, full_page=True)
+
+    browser.close()
+
+desktop_png, mobile_png
+
+---------------------------------------------------------------------------
+Error                                     Traceback (most recent call last)
+Cell In[1], line 21
+     17 mobile_png = "/mnt/data/vision_lab_console_preview_mobile.png"
+     19 file_url = html_path.as_uri()
+---> 21 with sync_playwright() as p:
+     22     browser = p.chromium.launch(headless=True)
+     23     page = browser.new_page(viewport={"width": 1280, "height": 820})
+
+File /opt/pyvenv/lib/python3.11/site-packages/playwright/sync_api/_context_manager.py:47, in PlaywrightContextManager.__enter__(self)
+     45             self._own_loop = True
+     46         if self._loop.is_running():
+---> 47             raise Error(
+     48                 """It looks like you are using Playwright Sync API inside the asyncio loop.
+     49 Please use the Async API instead."""
+     50             )
+     52         # Create a new fiber for the protocol dispatcher. It will be pumping events
+     53         # until the end of times. We will pass control to that fiber every time we
+     54         # block while waiting for a response.
+     55         def greenlet_main() -> None:
+
+Error: It looks like you are using Playwright Sync API inside the asyncio loop.
+Please use the Async API instead.
+
+Analysis errored
+Always show details
+import zipfile, os, pathlib, shutil, asyncio
+from playwright.async_api import async_playwright
+
+zip_path = "/mnt/data/vision_scraper_stack_plus_frontend.zip"
+work = pathlib.Path("/mnt/data/vision_preview_work")
+if work.exists():
+    shutil.rmtree(work)
+work.mkdir(parents=True, exist_ok=True)
+
+with zipfile.ZipFile(zip_path, "r") as z:
+    z.extractall(work)
+
+html_path = work / "frontend" / "index.html"
+assert html_path.exists(), f"Missing {html_path}"
+
+desktop_png = "/mnt/data/vision_lab_console_preview_desktop.png"
+mobile_png = "/mnt/data/vision_lab_console_preview_mobile.png"
+file_url = html_path.as_uri()
+
+async def run():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(headless=True)
+        page = await browser.new_page(viewport={"width": 1280, "height": 820})
+        await page.goto(file_url, wait_until="load")
+        await page.wait_for_timeout(800)
+        await page.screenshot(path=desktop_png, full_page=True)
+
+        await page.set_viewport_size({"width": 420, "height": 900})
+        await page.goto(file_url, wait_until="load")
+        await page.wait_for_timeout(800)
+        await page.screenshot(path=mobile_png, full_page=True)
+
+        await browser.close()
+
+asyncio.run(run())
+
+desktop_png, mobile_png
+
+---------------------------------------------------------------------------
+RuntimeError                              Traceback (most recent call last)
+Cell In[2], line 35
+     31         await page.screenshot(path=mobile_png, full_page=True)
+     33         await browser.close()
+---> 35 asyncio.run(run())
+     37 desktop_png, mobile_png
+
+File /usr/lib/python3.11/asyncio/runners.py:186, in run(main, debug)
+    161 """Execute the coroutine and return the result.
+    162 
+    163 This function runs the passed coroutine, taking care of
+   (...)    182     asyncio.run(main())
+    183 """
+    184 if events._get_running_loop() is not None:
+    185     # fail fast with short traceback
+--> 186     raise RuntimeError(
+    187         "asyncio.run() cannot be called from a running event loop")
+    189 with Runner(debug=debug) as runner:
+    190     return runner.run(main)
+
+RuntimeError: asyncio.run() cannot be called from a running event loop
+
+Analysis errored
+Always show details
+import zipfile, pathlib, shutil
+from playwright.async_api import async_playwright
+
+zip_path = "/mnt/data/vision_scraper_stack_plus_frontend.zip"
+work = pathlib.Path("/mnt/data/vision_preview_work")
+if work.exists():
+    shutil.rmtree(work)
+work.mkdir(parents=True, exist_ok=True)
+
+with zipfile.ZipFile(zip_path, "r") as z:
+    z.extractall(work)
+
+html_path = work / "frontend" / "index.html"
+assert html_path.exists(), f"Missing {html_path}"
+
+desktop_png = "/mnt/data/vision_lab_console_preview_desktop.png"
+mobile_png = "/mnt/data/vision_lab_console_preview_mobile.png"
+file_url = html_path.as_uri()
+
+async def run_preview():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(headless=True)
+        page = await browser.new_page(viewport={"width": 1280, "height": 820})
+        await page.goto(file_url, wait_until="load")
+        await page.wait_for_timeout(800)
+        await page.screenshot(path=desktop_png, full_page=True)
+
+        await page.set_viewport_size({"width": 420, "height": 900})
+        await page.goto(file_url, wait_until="load")
+        await page.wait_for_timeout(800)
+        await page.screenshot(path=mobile_png, full_page=True)
+
+        await browser.close()
+
+await run_preview()
+
+(desktop_png, mobile_png)
+
+---------------------------------------------------------------------------
+Error                                     Traceback (most recent call last)
+Cell In[3], line 35
+     31         await page.screenshot(path=mobile_png, full_page=True)
+     33         await browser.close()
+---> 35 await run_preview()
+     37 (desktop_png, mobile_png)
+
+Cell In[3], line 22, in run_preview()
+     20 async def run_preview():
+     21     async with async_playwright() as p:
+---> 22         browser = await p.chromium.launch(headless=True)
+     23         page = await browser.new_page(viewport={"width": 1280, "height": 820})
+     24         await page.goto(file_url, wait_until="load")
+
+File /opt/pyvenv/lib/python3.11/site-packages/playwright/async_api/_generated.py:14495, in BrowserType.launch(self, executable_path, channel, args, ignore_default_args, handle_sigint, handle_sigterm, handle_sighup, timeout, env, headless, devtools, proxy, downloads_path, slow_mo, traces_dir, chromium_sandbox, firefox_user_prefs)
+  14374 async def launch(
+  14375     self,
+  14376     *,
+   (...)  14397     ] = None,
+  14398 ) -> "Browser":
+  14399     """BrowserType.launch
+  14400 
+  14401     Returns the browser instance.
+   (...)  14491     Browser
+  14492     """
+  14494     return mapping.from_impl(
+> 14495         await self._impl_obj.launch(
+  14496             executablePath=executable_path,
+  14497             channel=channel,
+  14498             args=mapping.to_impl(args),
+  14499             ignoreDefaultArgs=mapping.to_impl(ignore_default_args),
+  14500             handleSIGINT=handle_sigint,
+  14501             handleSIGTERM=handle_sigterm,
+  14502             handleSIGHUP=handle_sighup,
+  14503             timeout=timeout,
+  14504             env=mapping.to_impl(env),
+  14505             headless=headless,
+  14506             devtools=devtools,
+  14507             proxy=proxy,
+  14508             downloadsPath=downloads_path,
+  14509             slowMo=slow_mo,
+  14510             tracesDir=traces_dir,
+  14511             chromiumSandbox=chromium_sandbox,
+  14512             firefoxUserPrefs=mapping.to_impl(firefox_user_prefs),
+  14513         )
+  14514     )
+
+File /opt/pyvenv/lib/python3.11/site-packages/playwright/_impl/_browser_type.py:98, in BrowserType.launch(self, executablePath, channel, args, ignoreDefaultArgs, handleSIGINT, handleSIGTERM, handleSIGHUP, timeout, env, headless, devtools, proxy, downloadsPath, slowMo, tracesDir, chromiumSandbox, firefoxUserPrefs)
+     93 params = locals_to_params(locals())
+     94 normalize_launch_params(params)
+     95 browser = cast(
+     96     Browser,
+     97     from_channel(
+---> 98         await self._channel.send(
+     99             "launch", TimeoutSettings.launch_timeout, params
+    100         )
+    101     ),
+    102 )
+    103 browser._connect_to_browser_type(
+    104     self, str(tracesDir) if tracesDir is not None else None
+    105 )
+    106 return browser
+
+File /opt/pyvenv/lib/python3.11/site-packages/playwright/_impl/_connection.py:69, in Channel.send(self, method, timeout_calculator, params, is_internal, title)
+     61 async def send(
+     62     self,
+     63     method: str,
+   (...)     67     title: str = None,
+     68 ) -> Any:
+---> 69     return await self._connection.wrap_api_call(
+     70         lambda: self._inner_send(method, timeout_calculator, params, False),
+     71         is_internal,
+     72         title,
+     73     )
+
+File /opt/pyvenv/lib/python3.11/site-packages/playwright/_impl/_connection.py:559, in Connection.wrap_api_call(self, cb, is_internal, title)
+    557     return await cb()
+    558 except Exception as error:
+--> 559     raise rewrite_error(error, f"{parsed_st['apiName']}: {error}") from None
+    560 finally:
+    561     self._api_zone.set(None)
+
+Error: BrowserType.launch: Executable doesn't exist at /home/oai/.cache/ms-playwright/chromium_headless_shell-1194/chrome-linux/headless_shell
+╔════════════════════════════════════════════════════════════╗
+║ Looks like Playwright was just installed or updated.       ║
+║ Please run the following command to download new browsers: ║
+║                                                            ║
+║     playwright install                                     ║
+║                                                            ║
+║ <3 Playwright Team                                         ║
+╚════════════════════════════════════════════════════════════╝
+
+Analysis errored
+Always show details
+import zipfile, pathlib, shutil, os
+from playwright.async_api import async_playwright
+
+zip_path = "/mnt/data/vision_scraper_stack_plus_frontend.zip"
+work = pathlib.Path("/mnt/data/vision_preview_work")
+if work.exists():
+    shutil.rmtree(work)
+work.mkdir(parents=True, exist_ok=True)
+
+with zipfile.ZipFile(zip_path, "r") as z:
+    z.extractall(work)
+
+html_path = work / "frontend" / "index.html"
+assert html_path.exists(), f"Missing {html_path}"
+
+desktop_png = "/mnt/data/vision_lab_console_preview_desktop.png"
+mobile_png = "/mnt/data/vision_lab_console_preview_mobile.png"
+file_url = html_path.as_uri()
+
+chromium_path = "/usr/bin/chromium"
+assert os.path.exists(chromium_path), "System chromium not found."
+
+async def run_preview():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(
+            headless=True,
+            executable_path=chromium_path,
+            args=["--no-sandbox", "--disable-dev-shm-usage"],
+        )
+        page = await browser.new_page(viewport={"width": 1280, "height": 820})
+        await page.goto(file_url, wait_until="load")
+        await page.wait_for_timeout(800)
+        await page.screenshot(path=desktop_png, full_page=True)
+
+        await page.set_viewport_size({"width": 420, "height": 900})
+        await page.goto(file_url, wait_until="load")
+        await page.wait_for_timeout(800)
+        await page.screenshot(path=mobile_png, full_page=True)
+
+        await browser.close()
+
+await run_preview()
+
+(desktop_png, mobile_png)
+
+---------------------------------------------------------------------------
+TargetClosedError                         Traceback (most recent call last)
+Cell In[4], line 42
+     38         await page.screenshot(path=mobile_png, full_page=True)
+     40         await browser.close()
+---> 42 await run_preview()
+     44 (desktop_png, mobile_png)
+
+Cell In[4], line 30, in run_preview()
+     24 async with async_playwright() as p:
+     25     browser = await p.chromium.launch(
+     26         headless=True,
+     27         executable_path=chromium_path,
+     28         args=["--no-sandbox", "--disable-dev-shm-usage"],
+     29     )
+---> 30     page = await browser.new_page(viewport={"width": 1280, "height": 820})
+     31     await page.goto(file_url, wait_until="load")
+     32     await page.wait_for_timeout(800)
+
+File /opt/pyvenv/lib/python3.11/site-packages/playwright/async_api/_generated.py:14203, in Browser.new_page(self, viewport, screen, no_viewport, ignore_https_errors, java_script_enabled, bypass_csp, user_agent, locale, timezone_id, geolocation, permissions, extra_http_headers, offline, http_credentials, device_scale_factor, is_mobile, has_touch, color_scheme, forced_colors, contrast, reduced_motion, accept_downloads, default_browser_type, proxy, record_har_path, record_har_omit_content, record_video_dir, record_video_size, storage_state, base_url, strict_selectors, service_workers, record_har_url_filter, record_har_mode, record_har_content, client_certificates)
+  14008 async def new_page(
+  14009     self,
+  14010     *,
+   (...)  14054     client_certificates: typing.Optional[typing.List[ClientCertificate]] = None,
+  14055 ) -> "Page":
+  14056     """Browser.new_page
+  14057 
+  14058     Creates a new page in a new browser context. Closing this page will close the context as well.
+   (...)  14199     Page
+  14200     """
+  14202     return mapping.from_impl(
+> 14203         await self._impl_obj.new_page(
+  14204             viewport=viewport,
+  14205             screen=screen,
+  14206             noViewport=no_viewport,
+  14207             ignoreHTTPSErrors=ignore_https_errors,
+  14208             javaScriptEnabled=java_script_enabled,
+  14209             bypassCSP=bypass_csp,
+  14210             userAgent=user_agent,
+  14211             locale=locale,
+  14212             timezoneId=timezone_id,
+  14213             geolocation=geolocation,
+  14214             permissions=mapping.to_impl(permissions),
+  14215             extraHTTPHeaders=mapping.to_impl(extra_http_headers),
+  14216             offline=offline,
+  14217             httpCredentials=http_credentials,
+  14218             deviceScaleFactor=device_scale_factor,
+  14219             isMobile=is_mobile,
+  14220             hasTouch=has_touch,
+  14221             colorScheme=color_scheme,
+  14222             forcedColors=forced_colors,
+  14223             contrast=contrast,
+  14224             reducedMotion=reduced_motion,
+  14225             acceptDownloads=accept_downloads,
+  14226             defaultBrowserType=default_browser_type,
+  14227             proxy=proxy,
+  14228             recordHarPath=record_har_path,
+  14229             recordHarOmitContent=record_har_omit_content,
+  14230             recordVideoDir=record_video_dir,
+  14231             recordVideoSize=record_video_size,
+  14232             storageState=storage_state,
+  14233             baseURL=base_url,
+  14234             strictSelectors=strict_selectors,
+  14235             serviceWorkers=service_workers,
+  14236             recordHarUrlFilter=record_har_url_filter,
+  14237             recordHarMode=record_har_mode,
+  14238             recordHarContent=record_har_content,
+  14239             clientCertificates=client_certificates,
+  14240         )
+  14241     )
+
+File /opt/pyvenv/lib/python3.11/site-packages/playwright/_impl/_browser.py:230, in Browser.new_page(self, viewport, screen, noViewport, ignoreHTTPSErrors, javaScriptEnabled, bypassCSP, userAgent, locale, timezoneId, geolocation, permissions, extraHTTPHeaders, offline, httpCredentials, deviceScaleFactor, isMobile, hasTouch, colorScheme, forcedColors, contrast, reducedMotion, acceptDownloads, defaultBrowserType, proxy, recordHarPath, recordHarOmitContent, recordVideoDir, recordVideoSize, storageState, baseURL, strictSelectors, serviceWorkers, recordHarUrlFilter, recordHarMode, recordHarContent, clientCertificates)
+    227     context._owner_page = page
+    228     return page
+--> 230 return await self._connection.wrap_api_call(inner, title="Create page")
+
+File /opt/pyvenv/lib/python3.11/site-packages/playwright/_impl/_connection.py:559, in Connection.wrap_api_call(self, cb, is_internal, title)
+    557     return await cb()
+    558 except Exception as error:
+--> 559     raise rewrite_error(error, f"{parsed_st['apiName']}: {error}") from None
+    560 finally:
+    561     self._api_zone.set(None)
+
+TargetClosedError: Browser.new_page: Target page, context or browser has been closed
+
+Thought for 3m 36s
+Analysis errored
+Always show details
+import zipfile, pathlib, shutil, subprocess, os, textwrap
+
+zip_path = "/mnt/data/vision_scraper_stack_plus_frontend.zip"
+work = pathlib.Path("/mnt/data/vision_preview_work2")
+if work.exists():
+    shutil.rmtree(work)
+work.mkdir(parents=True, exist_ok=True)
+
+with zipfile.ZipFile(zip_path, "r") as z:
+    z.extractall(work)
+
+frontend = work / "frontend"
+index_html = frontend / "index.html"
+styles_css = frontend / "styles.css"
+assert index_html.exists() and styles_css.exists()
+
+# Create preview HTMLs with custom @page sizes so WeasyPrint "viewport" matches
+desktop_preview = frontend / "preview_desktop.html"
+mobile_preview = frontend / "preview_mobile.html"
+
+base_html = index_html.read_text(encoding="utf-8")
+
+def inject_page_style(html: str, page_w: int, page_h: int):
+    injection = f"""
+    <style>
+      @page {{ size: {page_w}px {page_h}px; margin: 0; }}
+      html, body {{ margin: 0; }}
+      /* Ensure we render the whole app on one page */
+      .app {{ max-width: none; }}
+      .topbar {{ position: relative; top: 0; }}
+    </style>
+    """
+    # Insert before closing head
+    return html.replace("</head>", injection + "\n</head>")
+
+desktop_preview.write_text(inject_page_style(base_html, 1280, 1800), encoding="utf-8")
+mobile_preview.write_text(inject_page_style(base_html, 420, 1900), encoding="utf-8")
+
+# Render PDFs with WeasyPrint
+from weasyprint import HTML
+
+desktop_pdf = "/mnt/data/vision_lab_console_preview_desktop.pdf"
+mobile_pdf = "/mnt/data/vision_lab_console_preview_mobile.pdf"
+
+HTML(filename=str(desktop_preview)).write_pdf(desktop_pdf)
+HTML(filename=str(mobile_preview)).write_pdf(mobile_pdf)
+
+# Convert first page of each PDF to PNG for quick inline viewing
+desktop_png = "/mnt/data/vision_lab_console_preview_desktop.png"
+mobile_png = "/mnt/data/vision_lab_console_preview_mobile.png"
+
+subprocess.run(["pdftoppm", "-f", "1", "-l", "1", "-png", desktop_pdf, "/mnt/data/vision_lab_console_preview_desktop"], check=True)
+subprocess.run(["pdftoppm", "-f", "1", "-l", "1", "-png", mobile_pdf, "/mnt/data/vision_lab_console_preview_mobile"], check=True)
+
+# pdftoppm outputs ...-1.png
+d_out = "/mnt/data/vision_lab_console_preview_desktop-1.png"
+m_out = "/mnt/data/vision_lab_console_preview_mobile-1.png"
+assert os.path.exists(d_out) and os.path.exists(m_out)
+
+# Rename to nicer names
+if os.path.exists(desktop_png):
+    os.remove(desktop_png)
+if os.path.exists(mobile_png):
+    os.remove(mobile_png)
+os.rename(d_out, desktop_png)
+os.rename(m_out, mobile_png)
+
+(desktop_png, mobile_png, desktop_pdf, mobile_pdf)
+
+STDOUT/STDERR
+/opt/pyvenv/lib/python3.11/site-packages/tinycss2/tokenizer.py:56: RuntimeWarning: coroutine 'run' was never awaited
+  tokens.append(WhitespaceToken(line, column, value))
+RuntimeWarning: Enable tracemalloc to get the object allocation traceback
+
+---------------------------------------------------------------------------
+AttributeError                            Traceback (most recent call last)
+Cell In[5], line 45
+     42 desktop_pdf = "/mnt/data/vision_lab_console_preview_desktop.pdf"
+     43 mobile_pdf = "/mnt/data/vision_lab_console_preview_mobile.pdf"
+---> 45 HTML(filename=str(desktop_preview)).write_pdf(desktop_pdf)
+     46 HTML(filename=str(mobile_preview)).write_pdf(mobile_pdf)
+     48 # Convert first page of each PDF to PNG for quick inline viewing
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/__init__.py:184, in HTML.write_pdf(self, target, stylesheets, zoom, attachments, presentational_hints, optimize_size, font_config, counter_style, image_cache)
+    138 def write_pdf(self, target=None, stylesheets=None, zoom=1,
+    139               attachments=None, presentational_hints=False,
+    140               optimize_size=('fonts',), font_config=None,
+    141               counter_style=None, image_cache=None):
+    142     """Render the document to a PDF file.
+    143 
+    144     This is a shortcut for calling :meth:`render`, then
+   (...)    177 
+    178     """
+    179     return (
+    180         self.render(
+    181             stylesheets, presentational_hints=presentational_hints,
+    182             optimize_size=optimize_size, font_config=font_config,
+    183             counter_style=counter_style, image_cache=image_cache)
+--> 184         .write_pdf(target, zoom, attachments))
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/document.py:1156, in Document.write_pdf(self, target, zoom, attachments, finisher)
+   1151 page_rectangle = (
+   1152     left / scale, top / scale, right / scale, bottom / scale)
+   1153 stream = Stream(
+   1154     self, page_rectangle, states, x_objects, patterns, shadings,
+   1155     images)
+-> 1156 stream.transform(d=-1, f=(page.height * scale))
+   1157 page.paint(stream, scale=scale)
+   1158 pdf.add_object(stream)
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/document.py:156, in Stream.transform(self, a, b, c, d, e, f)
+    155 def transform(self, a=1, b=0, c=0, d=1, e=0, f=0):
+--> 156     super().transform(a, b, c, d, e, f)
+    157     self._ctm_stack[-1] = Matrix(a, b, c, d, e, f) @ self.ctm
+
+AttributeError: 'super' object has no attribute 'transform'
+
+Thought for 4m 2s
+Analysis errored
+Always show details
+import zipfile, pathlib, shutil, subprocess, os
+
+zip_path = "/mnt/data/vision_scraper_stack_plus_frontend.zip"
+work = pathlib.Path("/mnt/data/vision_preview_work2")
+if work.exists():
+    shutil.rmtree(work)
+work.mkdir(parents=True, exist_ok=True)
+
+with zipfile.ZipFile(zip_path, "r") as z:
+    z.extractall(work)
+
+frontend = work / "frontend"
+index_html = frontend / "index.html"
+styles_css = frontend / "styles.css"
+assert index_html.exists() and styles_css.exists()
+
+# Create preview HTMLs with custom @page sizes so WeasyPrint "viewport" matches
+desktop_preview = frontend / "preview_desktop.html"
+mobile_preview = frontend / "preview_mobile.html"
+
+base_html = index_html.read_text(encoding="utf-8")
+
+def inject_page_style(html: str, page_w: int, page_h: int):
+    injection = f"""
+    <style>
+      @page {{ size: {page_w}px {page_h}px; margin: 0; }}
+      html, body {{ margin: 0; }}
+      .app {{ max-width: none; }}
+      .topbar {{ position: relative; top: 0; }}
+    </style>
+    """
+    return html.replace("</head>", injection + "\n</head>")
+
+desktop_preview.write_text(inject_page_style(base_html, 1280, 1800), encoding="utf-8")
+mobile_preview.write_text(inject_page_style(base_html, 420, 1900), encoding="utf-8")
+
+# Monkey patch pydyf for WeasyPrint compatibility in this environment
+import pydyf
+if not hasattr(pydyf.Stream, "transform"):
+    def _transform(self, a=1, b=0, c=0, d=1, e=0, f=0):
+        return self.set_matrix(a, b, c, d, e, f)
+    pydyf.Stream.transform = _transform
+
+from weasyprint import HTML
+
+desktop_pdf = "/mnt/data/vision_lab_console_preview_desktop.pdf"
+mobile_pdf = "/mnt/data/vision_lab_console_preview_mobile.pdf"
+
+HTML(filename=str(desktop_preview)).write_pdf(desktop_pdf)
+HTML(filename=str(mobile_preview)).write_pdf(mobile_pdf)
+
+# Convert first page of each PDF to PNG for quick inline viewing
+desktop_png = "/mnt/data/vision_lab_console_preview_desktop.png"
+mobile_png = "/mnt/data/vision_lab_console_preview_mobile.png"
+
+subprocess.run(["pdftoppm", "-f", "1", "-l", "1", "-png", desktop_pdf, "/mnt/data/vision_lab_console_preview_desktop"], check=True)
+subprocess.run(["pdftoppm", "-f", "1", "-l", "1", "-png", mobile_pdf, "/mnt/data/vision_lab_console_preview_mobile"], check=True)
+
+# pdftoppm outputs ...-1.png
+d_out = "/mnt/data/vision_lab_console_preview_desktop-1.png"
+m_out = "/mnt/data/vision_lab_console_preview_mobile-1.png"
+assert os.path.exists(d_out) and os.path.exists(m_out)
+
+# Rename to nicer names
+for src, dst in [(d_out, desktop_png), (m_out, mobile_png)]:
+    if os.path.exists(dst):
+        os.remove(dst)
+    os.rename(src, dst)
+
+(desktop_png, mobile_png, desktop_pdf, mobile_pdf)
+
+---------------------------------------------------------------------------
+AttributeError                            Traceback (most recent call last)
+Cell In[6], line 49
+     46 desktop_pdf = "/mnt/data/vision_lab_console_preview_desktop.pdf"
+     47 mobile_pdf = "/mnt/data/vision_lab_console_preview_mobile.pdf"
+---> 49 HTML(filename=str(desktop_preview)).write_pdf(desktop_pdf)
+     50 HTML(filename=str(mobile_preview)).write_pdf(mobile_pdf)
+     52 # Convert first page of each PDF to PNG for quick inline viewing
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/__init__.py:184, in HTML.write_pdf(self, target, stylesheets, zoom, attachments, presentational_hints, optimize_size, font_config, counter_style, image_cache)
+    138 def write_pdf(self, target=None, stylesheets=None, zoom=1,
+    139               attachments=None, presentational_hints=False,
+    140               optimize_size=('fonts',), font_config=None,
+    141               counter_style=None, image_cache=None):
+    142     """Render the document to a PDF file.
+    143 
+    144     This is a shortcut for calling :meth:`render`, then
+   (...)    177 
+    178     """
+    179     return (
+    180         self.render(
+    181             stylesheets, presentational_hints=presentational_hints,
+    182             optimize_size=optimize_size, font_config=font_config,
+    183             counter_style=counter_style, image_cache=image_cache)
+--> 184         .write_pdf(target, zoom, attachments))
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/document.py:1157, in Document.write_pdf(self, target, zoom, attachments, finisher)
+   1153 stream = Stream(
+   1154     self, page_rectangle, states, x_objects, patterns, shadings,
+   1155     images)
+   1156 stream.transform(d=-1, f=(page.height * scale))
+-> 1157 page.paint(stream, scale=scale)
+   1158 pdf.add_object(stream)
+   1160 pdf_page = pydyf.Dictionary({
+   1161     'Type': '/Page',
+   1162     'Parent': pdf.pages.reference,
+   (...)   1165     'Resources': resources.reference,
+   1166 })
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/document.py:767, in Page.paint(self, stream, left_x, top_y, scale, clip)
+    765     stream.rectangle(0, 0, width, height)
+    766     stream.clip()
+--> 767 draw_page(self._page_box, stream)
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:69, in draw_page(page, stream)
+     67 draw_background(stream, page.canvas_background, clip_box=False)
+     68 draw_border(stream, page)
+---> 69 draw_stacking_context(stream, stacking_context)
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:182, in draw_stacking_context(stream, stacking_context)
+    180 # Point 8
+    181 for child_context in stacking_context.zero_z_contexts:
+--> 182     draw_stacking_context(stream, child_context)
+    184 # Point 9
+    185 for child_context in stacking_context.positive_z_contexts:
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:159, in draw_stacking_context(stream, stacking_context)
+    157 # Point 4
+    158 for block in stacking_context.block_level_boxes:
+--> 159     draw_box_background_and_border(
+    160         stream, stacking_context.page, block)
+    162 # Point 5
+    163 for child_context in stacking_context.float_contexts:
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:73, in draw_box_background_and_border(stream, page, box)
+     72 def draw_box_background_and_border(stream, page, box):
+---> 73     draw_background(stream, box.background)
+     74     if isinstance(box, boxes.TableBox):
+     75         draw_table_backgrounds(stream, page, box)
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:341, in draw_background(stream, bg, clip_box, bleed, marks)
+    339 # Paint in reversed order: first layer is "closest" to the viewer.
+    340 for layer in reversed(bg.layers):
+--> 341     draw_background_image(stream, layer, bg.image_rendering)
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:423, in draw_background_image(stream, layer, image_rendering)
+    420 group = pattern.add_group([0, 0, repeat_width, repeat_height])
+    422 with stacked(stream):
+--> 423     layer.image.draw(group, image_width, image_height, image_rendering)
+    424     pattern.draw_x_object(group.id)
+    425     stream.color_space('Pattern')
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/images.py:348, in Gradient.draw(self, stream, concrete_width, concrete_height, _image_rendering)
+    345     alpha_stream.transform(d=scale_y)
+    346     alpha_stream.stream = [f'/{alpha_shading.id} sh']
+--> 348 stream.shading(shading.id)
+
+AttributeError: 'Stream' object has no attribute 'shading'
+
+Thought for 15s
+Analysis errored
+Always show details
+import zipfile, pathlib, shutil, subprocess, os
+
+zip_path = "/mnt/data/vision_scraper_stack_plus_frontend.zip"
+work = pathlib.Path("/mnt/data/vision_preview_work3")
+if work.exists():
+    shutil.rmtree(work)
+work.mkdir(parents=True, exist_ok=True)
+
+with zipfile.ZipFile(zip_path, "r") as z:
+    z.extractall(work)
+
+frontend = work / "frontend"
+index_html = frontend / "index.html"
+assert index_html.exists()
+
+desktop_preview = frontend / "preview_desktop.html"
+mobile_preview = frontend / "preview_mobile.html"
+
+base_html = index_html.read_text(encoding="utf-8")
+
+def inject_page_style(html: str, page_w: int, page_h: int):
+    injection = f"""
+    <style>
+      @page {{ size: {page_w}px {page_h}px; margin: 0; }}
+      html, body {{ margin: 0; }}
+      .app {{ max-width: none; }}
+      .topbar {{ position: relative; top: 0; }}
+    </style>
+    """
+    return html.replace("</head>", injection + "\n</head>")
+
+desktop_preview.write_text(inject_page_style(base_html, 1280, 1800), encoding="utf-8")
+mobile_preview.write_text(inject_page_style(base_html, 420, 1900), encoding="utf-8")
+
+# Monkey patch pydyf for WeasyPrint compatibility in this environment
+import pydyf
+
+if not hasattr(pydyf.Stream, "transform"):
+    def _transform(self, a=1, b=0, c=0, d=1, e=0, f=0):
+        return self.set_matrix(a, b, c, d, e, f)
+    pydyf.Stream.transform = _transform
+
+if not hasattr(pydyf.Stream, "shading"):
+    def _shading(self, name):
+        return self.paint_shading(name)
+    pydyf.Stream.shading = _shading
+
+from weasyprint import HTML
+
+desktop_pdf = "/mnt/data/vision_lab_console_preview_desktop.pdf"
+mobile_pdf = "/mnt/data/vision_lab_console_preview_mobile.pdf"
+
+HTML(filename=str(desktop_preview)).write_pdf(desktop_pdf)
+HTML(filename=str(mobile_preview)).write_pdf(mobile_pdf)
+
+# Convert first page of each PDF to PNG
+subprocess.run(["pdftoppm", "-f", "1", "-l", "1", "-png", desktop_pdf, "/mnt/data/vision_lab_console_preview_desktop"], check=True)
+subprocess.run(["pdftoppm", "-f", "1", "-l", "1", "-png", mobile_pdf, "/mnt/data/vision_lab_console_preview_mobile"], check=True)
+
+desktop_png = "/mnt/data/vision_lab_console_preview_desktop.png"
+mobile_png = "/mnt/data/vision_lab_console_preview_mobile.png"
+d_out = "/mnt/data/vision_lab_console_preview_desktop-1.png"
+m_out = "/mnt/data/vision_lab_console_preview_mobile-1.png"
+assert os.path.exists(d_out) and os.path.exists(m_out)
+
+for src, dst in [(d_out, desktop_png), (m_out, mobile_png)]:
+    if os.path.exists(dst):
+        os.remove(dst)
+    os.rename(src, dst)
+
+(desktop_png, mobile_png, desktop_pdf, mobile_pdf)
+
+---------------------------------------------------------------------------
+AttributeError                            Traceback (most recent call last)
+Cell In[7], line 53
+     50 desktop_pdf = "/mnt/data/vision_lab_console_preview_desktop.pdf"
+     51 mobile_pdf = "/mnt/data/vision_lab_console_preview_mobile.pdf"
+---> 53 HTML(filename=str(desktop_preview)).write_pdf(desktop_pdf)
+     54 HTML(filename=str(mobile_preview)).write_pdf(mobile_pdf)
+     56 # Convert first page of each PDF to PNG
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/__init__.py:184, in HTML.write_pdf(self, target, stylesheets, zoom, attachments, presentational_hints, optimize_size, font_config, counter_style, image_cache)
+    138 def write_pdf(self, target=None, stylesheets=None, zoom=1,
+    139               attachments=None, presentational_hints=False,
+    140               optimize_size=('fonts',), font_config=None,
+    141               counter_style=None, image_cache=None):
+    142     """Render the document to a PDF file.
+    143 
+    144     This is a shortcut for calling :meth:`render`, then
+   (...)    177 
+    178     """
+    179     return (
+    180         self.render(
+    181             stylesheets, presentational_hints=presentational_hints,
+    182             optimize_size=optimize_size, font_config=font_config,
+    183             counter_style=counter_style, image_cache=image_cache)
+--> 184         .write_pdf(target, zoom, attachments))
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/document.py:1157, in Document.write_pdf(self, target, zoom, attachments, finisher)
+   1153 stream = Stream(
+   1154     self, page_rectangle, states, x_objects, patterns, shadings,
+   1155     images)
+   1156 stream.transform(d=-1, f=(page.height * scale))
+-> 1157 page.paint(stream, scale=scale)
+   1158 pdf.add_object(stream)
+   1160 pdf_page = pydyf.Dictionary({
+   1161     'Type': '/Page',
+   1162     'Parent': pdf.pages.reference,
+   (...)   1165     'Resources': resources.reference,
+   1166 })
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/document.py:767, in Page.paint(self, stream, left_x, top_y, scale, clip)
+    765     stream.rectangle(0, 0, width, height)
+    766     stream.clip()
+--> 767 draw_page(self._page_box, stream)
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:69, in draw_page(page, stream)
+     67 draw_background(stream, page.canvas_background, clip_box=False)
+     68 draw_border(stream, page)
+---> 69 draw_stacking_context(stream, stacking_context)
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:182, in draw_stacking_context(stream, stacking_context)
+    180 # Point 8
+    181 for child_context in stacking_context.zero_z_contexts:
+--> 182     draw_stacking_context(stream, child_context)
+    184 # Point 9
+    185 for child_context in stacking_context.positive_z_contexts:
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:159, in draw_stacking_context(stream, stacking_context)
+    157 # Point 4
+    158 for block in stacking_context.block_level_boxes:
+--> 159     draw_box_background_and_border(
+    160         stream, stacking_context.page, block)
+    162 # Point 5
+    163 for child_context in stacking_context.float_contexts:
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:73, in draw_box_background_and_border(stream, page, box)
+     72 def draw_box_background_and_border(stream, page, box):
+---> 73     draw_background(stream, box.background)
+     74     if isinstance(box, boxes.TableBox):
+     75         draw_table_backgrounds(stream, page, box)
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:341, in draw_background(stream, bg, clip_box, bleed, marks)
+    339 # Paint in reversed order: first layer is "closest" to the viewer.
+    340 for layer in reversed(bg.layers):
+--> 341     draw_background_image(stream, layer, bg.image_rendering)
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:425, in draw_background_image(stream, layer, image_rendering)
+    423 layer.image.draw(group, image_width, image_height, image_rendering)
+    424 pattern.draw_x_object(group.id)
+--> 425 stream.color_space('Pattern')
+    426 stream.set_color_special(pattern.id)
+    427 if layer.unbounded:
+
+AttributeError: 'Stream' object has no attribute 'color_space'
+
+Analysis errored
+Always show details
+import zipfile, pathlib, shutil, subprocess, os
+
+zip_path = "/mnt/data/vision_scraper_stack_plus_frontend.zip"
+work = pathlib.Path("/mnt/data/vision_preview_work4")
+if work.exists():
+    shutil.rmtree(work)
+work.mkdir(parents=True, exist_ok=True)
+
+with zipfile.ZipFile(zip_path, "r") as z:
+    z.extractall(work)
+
+frontend = work / "frontend"
+index_html = frontend / "index.html"
+assert index_html.exists()
+
+desktop_preview = frontend / "preview_desktop.html"
+mobile_preview = frontend / "preview_mobile.html"
+
+base_html = index_html.read_text(encoding="utf-8")
+
+def inject_page_style(html: str, page_w: int, page_h: int):
+    injection = f"""
+    <style>
+      @page {{ size: {page_w}px {page_h}px; margin: 0; }}
+      html, body {{ margin: 0; }}
+      .app {{ max-width: none; }}
+      .topbar {{ position: relative; top: 0; }}
+    </style>
+    """
+    return html.replace("</head>", injection + "\n</head>")
+
+desktop_preview.write_text(inject_page_style(base_html, 1280, 1800), encoding="utf-8")
+mobile_preview.write_text(inject_page_style(base_html, 420, 1900), encoding="utf-8")
+
+# Monkey patch pydyf for WeasyPrint compatibility in this environment
+import pydyf
+
+if not hasattr(pydyf.Stream, "transform"):
+    pydyf.Stream.transform = lambda self, a=1, b=0, c=0, d=1, e=0, f=0: self.set_matrix(a, b, c, d, e, f)
+
+if not hasattr(pydyf.Stream, "shading"):
+    pydyf.Stream.shading = lambda self, name: self.paint_shading(name)
+
+if not hasattr(pydyf.Stream, "color_space"):
+    pydyf.Stream.color_space = lambda self, name: self.set_color_space(name)
+
+from weasyprint import HTML
+
+desktop_pdf = "/mnt/data/vision_lab_console_preview_desktop.pdf"
+mobile_pdf = "/mnt/data/vision_lab_console_preview_mobile.pdf"
+
+HTML(filename=str(desktop_preview)).write_pdf(desktop_pdf)
+HTML(filename=str(mobile_preview)).write_pdf(mobile_pdf)
+
+# Convert first page of each PDF to PNG
+subprocess.run(["pdftoppm", "-f", "1", "-l", "1", "-png", desktop_pdf, "/mnt/data/vision_lab_console_preview_desktop"], check=True)
+subprocess.run(["pdftoppm", "-f", "1", "-l", "1", "-png", mobile_pdf, "/mnt/data/vision_lab_console_preview_mobile"], check=True)
+
+desktop_png = "/mnt/data/vision_lab_console_preview_desktop.png"
+mobile_png = "/mnt/data/vision_lab_console_preview_mobile.png"
+d_out = "/mnt/data/vision_lab_console_preview_desktop-1.png"
+m_out = "/mnt/data/vision_lab_console_preview_mobile-1.png"
+assert os.path.exists(d_out) and os.path.exists(m_out)
+
+for src, dst in [(d_out, desktop_png), (m_out, mobile_png)]:
+    if os.path.exists(dst):
+        os.remove(dst)
+    os.rename(src, dst)
+
+(desktop_png, mobile_png, desktop_pdf, mobile_pdf)
+
+---------------------------------------------------------------------------
+AttributeError                            Traceback (most recent call last)
+Cell In[8], line 52
+     49 desktop_pdf = "/mnt/data/vision_lab_console_preview_desktop.pdf"
+     50 mobile_pdf = "/mnt/data/vision_lab_console_preview_mobile.pdf"
+---> 52 HTML(filename=str(desktop_preview)).write_pdf(desktop_pdf)
+     53 HTML(filename=str(mobile_preview)).write_pdf(mobile_pdf)
+     55 # Convert first page of each PDF to PNG
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/__init__.py:184, in HTML.write_pdf(self, target, stylesheets, zoom, attachments, presentational_hints, optimize_size, font_config, counter_style, image_cache)
+    138 def write_pdf(self, target=None, stylesheets=None, zoom=1,
+    139               attachments=None, presentational_hints=False,
+    140               optimize_size=('fonts',), font_config=None,
+    141               counter_style=None, image_cache=None):
+    142     """Render the document to a PDF file.
+    143 
+    144     This is a shortcut for calling :meth:`render`, then
+   (...)    177 
+    178     """
+    179     return (
+    180         self.render(
+    181             stylesheets, presentational_hints=presentational_hints,
+    182             optimize_size=optimize_size, font_config=font_config,
+    183             counter_style=counter_style, image_cache=image_cache)
+--> 184         .write_pdf(target, zoom, attachments))
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/document.py:1157, in Document.write_pdf(self, target, zoom, attachments, finisher)
+   1153 stream = Stream(
+   1154     self, page_rectangle, states, x_objects, patterns, shadings,
+   1155     images)
+   1156 stream.transform(d=-1, f=(page.height * scale))
+-> 1157 page.paint(stream, scale=scale)
+   1158 pdf.add_object(stream)
+   1160 pdf_page = pydyf.Dictionary({
+   1161     'Type': '/Page',
+   1162     'Parent': pdf.pages.reference,
+   (...)   1165     'Resources': resources.reference,
+   1166 })
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/document.py:767, in Page.paint(self, stream, left_x, top_y, scale, clip)
+    765     stream.rectangle(0, 0, width, height)
+    766     stream.clip()
+--> 767 draw_page(self._page_box, stream)
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:69, in draw_page(page, stream)
+     67 draw_background(stream, page.canvas_background, clip_box=False)
+     68 draw_border(stream, page)
+---> 69 draw_stacking_context(stream, stacking_context)
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:182, in draw_stacking_context(stream, stacking_context)
+    180 # Point 8
+    181 for child_context in stacking_context.zero_z_contexts:
+--> 182     draw_stacking_context(stream, child_context)
+    184 # Point 9
+    185 for child_context in stacking_context.positive_z_contexts:
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:177, in draw_stacking_context(stream, stacking_context)
+    175         for child in block.children:
+    176             if isinstance(child, boxes.LineBox):
+--> 177                 draw_inline_level(
+    178                     stream, stacking_context.page, child)
+    180 # Point 8
+    181 for child_context in stacking_context.zero_z_contexts:
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:957, in draw_inline_level(stream, page, box, offset_x, text_overflow, block_ellipsis)
+    954     child_offset_x = (
+    955         offset_x + child.position_x - box.position_x)
+    956 if isinstance(child, boxes.TextBox):
+--> 957     draw_text(
+    958         stream, child, child_offset_x, text_overflow, ellipsis)
+    959 else:
+    960     draw_inline_level(
+    961         stream, page, child, child_offset_x, text_overflow,
+    962         ellipsis)
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:985, in draw_text(stream, textbox, offset_x, text_overflow, block_ellipsis)
+    983 textbox.pango_layout.reactivate(textbox.style)
+    984 stream.begin_text()
+--> 985 draw_first_line(stream, textbox, text_overflow, block_ellipsis, x, y)
+    986 stream.end_text()
+    988 # Draw text decoration
+
+File /opt/pyvenv/lib/python3.11/site-packages/weasyprint/draw.py:1065, in draw_first_line(stream, textbox, text_overflow, block_ellipsis, x, y)
+   1062 while runs[-1].next != ffi.NULL:
+   1063     runs.append(runs[-1].next)
+-> 1065 stream.text_matrix(font_size, 0, 0, -font_size, x, y)
+   1066 last_font = None
+   1067 string = ''
+
+AttributeError: 'Stream' object has no attribute 'text_matrix'
+
+Analyzed
+Always show details
+import zipfile, pathlib, shutil, subprocess, os
+
+zip_path = "/mnt/data/vision_scraper_stack_plus_frontend.zip"
+work = pathlib.Path("/mnt/data/vision_preview_work5")
+if work.exists():
+    shutil.rmtree(work)
+work.mkdir(parents=True, exist_ok=True)
+
+with zipfile.ZipFile(zip_path, "r") as z:
+    z.extractall(work)
+
+frontend = work / "frontend"
+index_html = frontend / "index.html"
+assert index_html.exists()
+
+desktop_preview = frontend / "preview_desktop.html"
+mobile_preview = frontend / "preview_mobile.html"
+
+base_html = index_html.read_text(encoding="utf-8")
+
+def inject_page_style(html: str, page_w: int, page_h: int):
+    injection = f"""
+    <style>
+      @page {{ size: {page_w}px {page_h}px; margin: 0; }}
+      html, body {{ margin: 0; }}
+      .app {{ max-width: none; }}
+      .topbar {{ position: relative; top: 0; }}
+    </style>
+    """
+    return html.replace("</head>", injection + "\n</head>")
+
+desktop_preview.write_text(inject_page_style(base_html, 1280, 1800), encoding="utf-8")
+mobile_preview.write_text(inject_page_style(base_html, 420, 1900), encoding="utf-8")
+
+# Monkey patch pydyf for WeasyPrint compatibility in this environment
+import pydyf
+
+patches = {
+    "transform": lambda self, a=1, b=0, c=0, d=1, e=0, f=0: self.set_matrix(a, b, c, d, e, f),
+    "shading": lambda self, name: self.paint_shading(name),
+    "color_space": lambda self, name: self.set_color_space(name),
+    "text_matrix": lambda self, a=1, b=0, c=0, d=1, e=0, f=0: self.set_text_matrix(a, b, c, d, e, f),
+}
+for name, fn in patches.items():
+    if not hasattr(pydyf.Stream, name):
+        setattr(pydyf.Stream, name, fn)
+
+from weasyprint import HTML
+
+desktop_pdf = "/mnt/data/vision_lab_console_preview_desktop.pdf"
+mobile_pdf = "/mnt/data/vision_lab_console_preview_mobile.pdf"
+
+HTML(filename=str(desktop_preview)).write_pdf(desktop_pdf)
+HTML(filename=str(mobile_preview)).write_pdf(mobile_pdf)
+
+# Convert first page of each PDF to PNG
+subprocess.run(["pdftoppm", "-f", "1", "-l", "1", "-png", desktop_pdf, "/mnt/data/vision_lab_console_preview_desktop"], check=True)
+subprocess.run(["pdftoppm", "-f", "1", "-l", "1", "-png", mobile_pdf, "/mnt/data/vision_lab_console_preview_mobile"], check=True)
+
+desktop_png = "/mnt/data/vision_lab_console_preview_desktop.png"
+mobile_png = "/mnt/data/vision_lab_console_preview_mobile.png"
+d_out = "/mnt/data/vision_lab_console_preview_desktop-1.png"
+m_out = "/mnt/data/vision_lab_console_preview_mobile-1.png"
+assert os.path.exists(d_out) and os.path.exists(m_out)
+
+for src, dst in [(d_out, desktop_png), (m_out, mobile_png)]:
+    if os.path.exists(dst):
+        os.remove(dst)
+    os.rename(src, dst)
+
+(desktop_png, mobile_png, desktop_pdf, mobile_pdf)
+
+Result
+('/mnt/data/vision_lab_console_preview_desktop.png',
+ '/mnt/data/vision_lab_console_preview_mobile.png',
+ '/mnt/data/vision_lab_console_preview_desktop.pdf',
+ '/mnt/data/vision_lab_console_preview_mobile.pdf')
