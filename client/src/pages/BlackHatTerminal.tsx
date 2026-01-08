@@ -10,6 +10,7 @@ import { api, buildUrl } from "@shared/routes";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
+import { Job, Log } from "@shared/schema";
 
 type Scene = "INJECTION" | "LOCATING" | "ARMED" | "RUNNING" | "ERROR" | "TREASURY";
 
@@ -27,13 +28,13 @@ export default function BlackHatTerminal() {
   });
 
   // Data Fetching
-  const { data: job } = useQuery({
+  const { data: job } = useQuery<Job>({
     queryKey: [buildUrl(api.jobs.get.path, { id: activeJobId || 0 })],
     enabled: !!activeJobId,
     refetchInterval: scene === "RUNNING" ? 1000 : false
   });
 
-  const { data: logs = [] } = useQuery({
+  const { data: logs = [] } = useQuery<Log[]>({
     queryKey: [buildUrl(api.logs.list.path, { id: activeJobId || 0 })],
     enabled: !!activeJobId,
     refetchInterval: scene === "RUNNING" ? 1000 : false

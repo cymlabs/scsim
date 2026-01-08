@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, buildUrl, type InsertJob } from "@shared/routes";
+import { api, buildUrl } from "@shared/routes";
+import { type InsertJob } from "@shared/schema";
 
 // GET /api/jobs
 export function useJobs() {
@@ -25,7 +26,10 @@ export function useJob(id: number) {
       if (!res.ok) throw new Error("Failed to fetch job");
       return api.jobs.get.responses[200].parse(await res.json());
     },
-    refetchInterval: (data) => data?.status === "running" ? 2000 : false,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      return data?.status === "running" ? 2000 : false;
+    },
   });
 }
 

@@ -5,6 +5,7 @@ import { CyberButton } from "@/components/CyberButton";
 import { Activity, Clock, Server, Play, CheckCircle, AlertTriangle } from "lucide-react";
 import { Link } from "wouter";
 import { format } from "date-fns";
+import { cn } from "@/lib/utils";
 
 export default function Dashboard() {
   const { data: jobs, isLoading } = useJobs();
