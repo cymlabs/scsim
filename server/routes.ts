@@ -64,6 +64,28 @@ export async function registerRoutes(
       }
       
       const updatedJob = await storage.updateSimulationState(id, state, logId);
+      
+      // Auto-generate logs for "RUNNING" state
+      if (state === "RUNNING") {
+        const hackingLogs = [
+          "Establishing persistent uplink...",
+          "Bypassing 2FA...",
+          "Decrypting 'My Eyes Only' container...",
+          "Handshake accepted",
+          "Injecting payload...",
+          "Dumping database...",
+          "Clearing footprints..."
+        ];
+        
+        let delay = 500;
+        for (const msg of hackingLogs) {
+          setTimeout(async () => {
+            await storage.addLog({ jobId: id, message: msg, level: "info" });
+          }, delay);
+          delay += 1500;
+        }
+      }
+
       res.json(updatedJob);
     } catch (err) {
       if (err instanceof z.ZodError) {
