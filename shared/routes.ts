@@ -1,83 +1,51 @@
 
 import { z } from 'zod';
-import { insertTargetSchema, insertBreachSchema, insertTransactionSchema, targets, breaches, transactions, logs } from './schema';
+import { insertJobSchema, jobs, logs, artifacts } from './schema';
 
 export const api = {
-  targets: {
+  jobs: {
     list: {
       method: 'GET' as const,
-      path: '/api/targets',
+      path: '/api/jobs',
       responses: {
-        200: z.array(z.custom<typeof targets.$inferSelect>()),
+        200: z.array(z.custom<typeof jobs.$inferSelect>()),
       },
     },
     create: {
       method: 'POST' as const,
-      path: '/api/targets',
-      input: insertTargetSchema,
+      path: '/api/jobs',
+      input: insertJobSchema,
       responses: {
-        201: z.custom<typeof targets.$inferSelect>(),
+        201: z.custom<typeof jobs.$inferSelect>(),
+        400: z.object({ message: z.string() }),
       },
     },
     get: {
       method: 'GET' as const,
-      path: '/api/targets/:id',
+      path: '/api/jobs/:id',
       responses: {
-        200: z.custom<typeof targets.$inferSelect>(),
+        200: z.custom<typeof jobs.$inferSelect>(),
         404: z.object({ message: z.string() }),
       },
     },
-    update: {
-      method: 'PATCH' as const,
-      path: '/api/targets/:id',
-      input: insertTargetSchema.partial(),
-      responses: {
-        200: z.custom<typeof targets.$inferSelect>(),
-      },
-    }
-  },
-  breaches: {
-    create: {
-      method: 'POST' as const,
-      path: '/api/breaches',
-      input: insertBreachSchema,
-      responses: {
-        201: z.custom<typeof breaches.$inferSelect>(),
-      },
-    },
-    get: {
-      method: 'GET' as const,
-      path: '/api/breaches/:id',
-      responses: {
-        200: z.custom<typeof breaches.$inferSelect>(),
-      },
-    }
-  },
-  treasury: {
-    list: {
-      method: 'GET' as const,
-      path: '/api/treasury',
-      responses: {
-        200: z.array(z.custom<typeof transactions.$inferSelect>()),
-      },
-    },
-    create: {
-      method: 'POST' as const,
-      path: '/api/treasury',
-      input: insertTransactionSchema,
-      responses: {
-        201: z.custom<typeof transactions.$inferSelect>(),
-      },
-    }
   },
   logs: {
     list: {
       method: 'GET' as const,
-      path: '/api/targets/:id/logs',
+      path: '/api/jobs/:id/logs',
       responses: {
         200: z.array(z.custom<typeof logs.$inferSelect>()),
       },
-    }
+    },
+  },
+  artifacts: {
+    list: {
+      method: 'GET' as const,
+      path: '/api/artifacts',
+      responses: {
+        200: z.array(z.custom<typeof artifacts.$inferSelect>()),
+      },
+    },
   }
 };
 

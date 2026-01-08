@@ -1,67 +1,75 @@
 
 import { db } from "./db";
 import { 
-  targets, breaches, transactions, logs,
-  type Target, type Breach, type Transaction, type Log,
-  type InsertTarget, type InsertBreach, type InsertTransaction, type InsertLog 
+  jobs, logs, artifacts,
+  type InsertJob, type InsertLog, type Job, type Log, type Artifact 
 } from "@shared/schema";
 import { eq, desc } from "drizzle-orm";
 
 export interface IStorage {
-  createTarget(target: InsertTarget): Promise<Target>;
-  getTarget(id: number): Promise<Target | undefined>;
-  getTargets(): Promise<Target[]>;
-  updateTarget(id: number, updates: Partial<InsertTarget>): Promise<Target>;
-  createBreach(breach: InsertBreach): Promise<Breach>;
-  getBreach(id: number): Promise<Breach | undefined>;
-  updateBreach(id: number, updates: Partial<InsertBreach>): Promise<Breach>;
-  getTransactions(): Promise<Transaction[]>;
-  createTransaction(tx: InsertTransaction): Promise<Transaction>;
+  // Jobs
+  createJob(job: InsertJob): Promise<Job>;
+  getJob(id: number): Promise<Job | undefined>;
+  getJobs(): Promise<Job[]>;
+  updateJobStatus(id: number, status: string, progress?: number, total?: number): Promise<void>;
+  
+  // Logs
   addLog(log: InsertLog): Promise<Log>;
-  getTargetLogs(targetId: number): Promise<Log[]>;
+  getJobLogs(jobId: number): Promise<Log[]>;
+  
+  // Artifacts
+  addArtifact(url: string, jobId: number, metadata?: any): Promise<Artifact>;
+  getArtifacts(): Promise<Artifact[]>;
 }
 
 export class DatabaseStorage implements IStorage {
-  async createTarget(target: InsertTarget): Promise<Target> {
-    const [newTarget] = await db.insert(targets).values(target).returning();
-    return newTarget;
+  async createJob(job: InsertJob): Promise<Job> {
+    const [newJob] = await db.insert(jobs).values(job).returning();
+    return newJob;
   }
-  async getTarget(id: number): Promise<Target | undefined> {
-    const [target] = await db.select().from(targets).where(eq(targets.id, id));
-    return target;
+
+  async getJob(id: number): Promise<Job | undefined> {
+    const [job] = await db.select().from(jobs).where(eq(jobs.id, id));
+    return job;
   }
-  async getTargets(): Promise<Target[]> {
-    return await db.select().from(targets).orderBy(desc(targets.createdAt));
+
+  async getJobs(): Promise<Job[]> {
+    return await db.select().from(jobs).orderBy(desc(jobs.createdAt));
   }
-  async updateTarget(id: number, updates: Partial<InsertTarget>): Promise<Target> {
-    const [updated] = await db.update(targets).set(updates).where(eq(targets.id, id)).returning();
-    return updated;
+
+  async updateJobStatus(id: number, status: string, progress: number = 0, total: number = 0): Promise<void> {
+    const updateData: any = { status };
+    if (progress !== undefined) updateData.progress = progress;
+    if (total !== undefined) updateData.total = total;
+    
+    await db.update(jobs)
+      .set(updateData)
+      .where(eq(jobs.id, id));
   }
-  async createBreach(breach: InsertBreach): Promise<Breach> {
-    const [newBreach] = await db.insert(breaches).values(breach).returning();
-    return newBreach;
-  }
-  async getBreach(id: number): Promise<Breach | undefined> {
-    const [breach] = await db.select().from(breaches).where(eq(breaches.id, id));
-    return breach;
-  }
-  async updateBreach(id: number, updates: Partial<InsertBreach>): Promise<Breach> {
-    const [updated] = await db.update(breaches).set(updates).where(eq(breaches.id, id)).returning();
-    return updated;
-  }
-  async getTransactions(): Promise<Transaction[]> {
-    return await db.select().from(transactions).orderBy(desc(transactions.timestamp));
-  }
-  async createTransaction(tx: InsertTransaction): Promise<Transaction> {
-    const [newTx] = await db.insert(transactions).values(tx).returning();
-    return newTx;
-  }
+
   async addLog(log: InsertLog): Promise<Log> {
     const [newLog] = await db.insert(logs).values(log).returning();
     return newLog;
   }
-  async getTargetLogs(targetId: number): Promise<Log[]> {
-    return await db.select().from(logs).where(eq(logs.targetId, targetId)).orderBy(desc(logs.timestamp));
+
+  async getJobLogs(jobId: number): Promise<Log[]> {
+    return await db.select()
+      .from(logs)
+      .where(eq(logs.jobId, jobId))
+      .orderBy(desc(logs.timestamp));
+  }
+
+  async addArtifact(url: string, jobId: number, metadata?: any): Promise<Artifact> {
+    const [artifact] = await db.insert(artifacts).values({
+      jobId,
+      url,
+      metadata,
+    }).returning();
+    return artifact;
+  }
+
+  async getArtifacts(): Promise<Artifact[]> {
+    return await db.select().from(artifacts).orderBy(desc(artifacts.createdAt));
   }
 }
 

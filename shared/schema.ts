@@ -1,52 +1,54 @@
 
-import { pgTable, text, serial, integer, boolean, timestamp, jsonb, decimal } from "drizzle-orm/pg-core";
+import { pgTable, text, serial, integer, boolean, timestamp, jsonb } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
-export const targets = pgTable("targets", {
+// === JOB QUEUE ===
+export const jobs = pgTable("jobs", {
   id: serial("id").primaryKey(),
-  username: text("username").notNull(),
-  displayName: text("displayName"),
-  platform: text("platform").notNull(),
-  avatarUrl: text("avatar_url"),
-  publicInfo: jsonb("public_info"),
-  status: text("status").notNull().default("found"),
-  logNumber: text("log_number"),
-  createdAt: timestamp("created_at").defaultNow(),
-});
-
-export const breaches = pgTable("breaches", {
-  id: serial("id").primaryKey(),
-  targetId: integer("target_id").references(() => targets.id),
-  type: text("type").notNull(),
-  paymentStatus: text("payment_status").notNull().default("pending"),
+  source: text("source").notNull(), // 'wikimedia', 'inaturalist'
+  query: text("query").notNull(),
+  status: text("status").notNull().default("pending"), // pending, running, completed, failed
   progress: integer("progress").default(0),
-  errorCode: text("error_code"),
+  total: integer("total").default(0),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
-export const transactions = pgTable("transactions", {
-  id: serial("id").primaryKey(),
-  platform: text("platform").notNull(),
-  amount: decimal("amount", { precision: 10, scale: 2 }).notNull(),
-  status: text("status").notNull(),
-  timestamp: timestamp("timestamp").defaultNow(),
-});
-
+// === LOGS (The "Matrix" output) ===
 export const logs = pgTable("logs", {
   id: serial("id").primaryKey(),
-  targetId: integer("target_id").references(() => targets.id),
+  jobId: integer("job_id").references(() => jobs.id),
   message: text("message").notNull(),
-  level: text("level").notNull().default("info"),
+  level: text("level").notNull().default("info"), // info, warning, error, success
   timestamp: timestamp("timestamp").defaultNow(),
 });
 
-export const insertTargetSchema = createInsertSchema(targets).omit({ id: true, createdAt: true });
-export const insertBreachSchema = createInsertSchema(breaches).omit({ id: true, createdAt: true });
-export const insertTransactionSchema = createInsertSchema(transactions).omit({ id: true, timestamp: true });
-export const insertLogSchema = createInsertSchema(logs).omit({ id: true, timestamp: true });
+// === ARTIFACTS (Collected Data) ===
+export const artifacts = pgTable("artifacts", {
+  id: serial("id").primaryKey(),
+  jobId: integer("job_id").references(() => jobs.id),
+  url: text("url").notNull(),
+  sourceUrl: text("source_url"),
+  metadata: jsonb("metadata"), // License, author, etc.
+  hash: text("hash"), // For deduping
+  createdAt: timestamp("created_at").defaultNow(),
+});
 
-export type Target = typeof targets.$inferSelect;
-export type Breach = typeof breaches.$inferSelect;
-export type Transaction = typeof transactions.$inferSelect;
+// === SCHEMAS ===
+export const insertJobSchema = createInsertSchema(jobs).omit({ 
+  id: true, 
+  createdAt: true, 
+  progress: true, 
+  total: true,
+  status: true 
+});
+
+export const insertLogSchema = createInsertSchema(logs).omit({ id: true, timestamp: true });
+export const insertArtifactSchema = createInsertSchema(artifacts).omit({ id: true, createdAt: true });
+
+// === TYPES ===
+export type Job = typeof jobs.$inferSelect;
 export type Log = typeof logs.$inferSelect;
+export type Artifact = typeof artifacts.$inferSelect;
+export type InsertJob = z.infer<typeof insertJobSchema>;
+export type InsertLog = z.infer<typeof insertLogSchema>;
