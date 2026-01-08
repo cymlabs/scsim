@@ -12,6 +12,13 @@ export const jobs = pgTable("jobs", {
   progress: integer("progress").default(0),
   total: integer("total").default(0),
   createdAt: timestamp("created_at").defaultNow(),
+  // Movie Prop Fields
+  targetUsername: text("target_username"),
+  platform: text("platform"),
+  targetName: text("target_name"),
+  targetPhotoUrl: text("target_photo_url"),
+  simulationState: text("simulation_state").default("LOCATING"), // LOCATING, ARMED, RUNNING, ERROR, TREASURY
+  logId: text("log_id"),
 });
 
 // === LOGS (The "Matrix" output) ===
@@ -40,7 +47,9 @@ export const insertJobSchema = createInsertSchema(jobs).omit({
   createdAt: true, 
   progress: true, 
   total: true,
-  status: true 
+  status: true,
+  simulationState: true,
+  logId: true
 });
 
 export const insertLogSchema = createInsertSchema(logs).omit({ id: true, timestamp: true });

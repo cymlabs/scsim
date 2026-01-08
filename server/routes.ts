@@ -53,5 +53,25 @@ export async function registerRoutes(
     res.json(artifacts);
   });
 
+  app.patch(api.jobs.updateState.path, async (req, res) => {
+    try {
+      const { state } = api.jobs.updateState.input.parse(req.body);
+      const id = Number(req.params.id);
+      
+      let logId = undefined;
+      if (state === "ARMED") {
+        logId = Math.random().toString(36).substring(2, 14).toUpperCase();
+      }
+      
+      const updatedJob = await storage.updateSimulationState(id, state, logId);
+      res.json(updatedJob);
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        return res.status(400).json({ message: err.errors[0].message });
+      }
+      throw err;
+    }
+  });
+
   return httpServer;
 }

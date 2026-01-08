@@ -12,6 +12,7 @@ export interface IStorage {
   getJob(id: number): Promise<Job | undefined>;
   getJobs(): Promise<Job[]>;
   updateJobStatus(id: number, status: string, progress?: number, total?: number): Promise<void>;
+  updateSimulationState(id: number, state: string, logId?: string): Promise<Job>;
   
   // Logs
   addLog(log: InsertLog): Promise<Log>;
@@ -45,6 +46,17 @@ export class DatabaseStorage implements IStorage {
     await db.update(jobs)
       .set(updateData)
       .where(eq(jobs.id, id));
+  }
+
+  async updateSimulationState(id: number, state: string, logId?: string): Promise<Job> {
+    const updateData: any = { simulationState: state };
+    if (logId) updateData.logId = logId;
+    
+    const [updated] = await db.update(jobs)
+      .set(updateData)
+      .where(eq(jobs.id, id))
+      .returning();
+    return updated;
   }
 
   async addLog(log: InsertLog): Promise<Log> {

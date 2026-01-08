@@ -28,6 +28,17 @@ export const api = {
         404: z.object({ message: z.string() }),
       },
     },
+    updateState: {
+      method: 'PATCH' as const,
+      path: '/api/jobs/:id/state',
+      input: z.object({
+        state: z.string(),
+      }),
+      responses: {
+        200: z.custom<typeof jobs.$inferSelect>(),
+        404: z.object({ message: z.string() }),
+      },
+    },
   },
   logs: {
     list: {

@@ -1,0 +1,53 @@
+Act as a Lead Frontend Engineer for a film production. I need you to build a "Movie Prop" Web Application using React and Tailwind CSS.
+
+**Project Concept:**
+A hyper-realistic "Black Hat Operations Terminal" used by a hacker in a modern thriller.
+The aesthetic must be "High-End Sysadmin" / "Dark Ops."
+- NO cheesy Hollywood clichés (No scrolling green binary, no giant skulls).
+- Use a palette of Slate, Zinc, and Emerald/Red accents.
+- Use a monospaced font for a terminal feel.
+
+**Core Architecture (Single Page App):**
+The app needs a hidden "State Manager" or "Director Mode" to switch between 5 specific scenes instantly.
+
+**Phase 1: The Landing / Injection Page (Targeting)**
+- Create a clean, professional input form.
+- Inputs: "Target Username", "Platform" (Dropdown: Snapchat, Instagram, Facebook), "Target Name", and a "File Upload" for the Target's Photo.
+- Action: When the user clicks "INITIATE SCAN," the app transitions to the Main Interface, passing this data along. To the audience, it should look like the software found this person, but realistically, we are just displaying the user input.
+
+**Phase 2: The Main Interface (The 5 States)**
+The main layout should have a Terminal Log on the left and a "Target Data Card" on the right (displaying the photo/name we input earlier).
+
+**Create these 5 switchable states (controlled by hidden buttons):**
+
+1.  **State: LOCATING (Unpaid)**
+    - Display the Target Card (Photo + Name) as "FOUND".
+    - Status Indicator: "WAITING FOR SETTLEMENT".
+    - The "Log #" (a 12-char ID) must be displayed as **LOCKED** or **HIDDEN**.
+    - Narrative: The hacker found the account, but the system won't generate the exploit Log ID until payment clears.
+
+2.  **State: ARMED (Paid/Ready)**
+    - Status Indicator: "PAYMENT VERIFIED" (Green).
+    - The "Log #" is now **VISIBLE** (Generate a random 12-char string).
+    - Show two options/buttons for the breach: "FULL TAKEOVER" and "GHOST VIEW" (Anon).
+    - Narrative: System is ready to fire.
+
+3.  **State: RUNNING (Action)**
+    - The Terminal on the left should scroll rapidly with believable technical logs (e.g., "Bypassing 2FA...", "Decrypting 'My Eyes Only' container...", "Handshake accepted").
+    - Progress bar filling up.
+
+4.  **State: ERROR (Failure)**
+    - A believable crash screen.
+    - Text: "Connection Reset by Peer" or "Timeout".
+    - Red accents, but keep the Target Data visible so we know who we failed to hack.
+
+5.  **State: TREASURY (Portfolio)**
+    - A financial dashboard overlay.
+    - Show a table of "Incoming Transactions" (Crypto addresses, Amounts in BTC/USD).
+    - Show a "Price List" for services (e.g., "Snapchat MEO Breach: $450", "IG Archive: $300").
+
+**Technical Requirements:**
+- Single file React component.
+- Use 'lucide-react' for icons.
+- Ensure the uploaded image displays correctly in the Target Card.
+- Make it responsive and full-screen ready.
