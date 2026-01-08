@@ -1,15 +1,22 @@
 
 import { z } from 'zod';
-import { insertTargetSchema, targets, breaches, transactions, logs } from './schema';
+import { insertTargetSchema, insertBreachSchema, insertTransactionSchema, targets, breaches, transactions, logs } from './schema';
 
 export const api = {
   targets: {
-    search: {
-      method: 'POST' as const,
-      path: '/api/targets/search',
-      input: z.object({ username: z.string(), platform: z.string() }),
+    list: {
+      method: 'GET' as const,
+      path: '/api/targets',
       responses: {
-        200: z.custom<typeof targets.$inferSelect>(),
+        200: z.array(z.custom<typeof targets.$inferSelect>()),
+      },
+    },
+    create: {
+      method: 'POST' as const,
+      path: '/api/targets',
+      input: insertTargetSchema,
+      responses: {
+        201: z.custom<typeof targets.$inferSelect>(),
       },
     },
     get: {
@@ -20,23 +27,31 @@ export const api = {
         404: z.object({ message: z.string() }),
       },
     },
+    update: {
+      method: 'PATCH' as const,
+      path: '/api/targets/:id',
+      input: insertTargetSchema.partial(),
+      responses: {
+        200: z.custom<typeof targets.$inferSelect>(),
+      },
+    }
   },
   breaches: {
     create: {
       method: 'POST' as const,
       path: '/api/breaches',
-      input: z.object({ targetId: z.number(), type: z.enum(['FULL_OWN', 'ANON_ACC']) }),
+      input: insertBreachSchema,
       responses: {
         201: z.custom<typeof breaches.$inferSelect>(),
       },
     },
-    status: {
+    get: {
       method: 'GET' as const,
       path: '/api/breaches/:id',
       responses: {
         200: z.custom<typeof breaches.$inferSelect>(),
       },
-    },
+    }
   },
   treasury: {
     list: {
@@ -46,6 +61,14 @@ export const api = {
         200: z.array(z.custom<typeof transactions.$inferSelect>()),
       },
     },
+    create: {
+      method: 'POST' as const,
+      path: '/api/treasury',
+      input: insertTransactionSchema,
+      responses: {
+        201: z.custom<typeof transactions.$inferSelect>(),
+      },
+    }
   },
   logs: {
     list: {
@@ -54,7 +77,7 @@ export const api = {
       responses: {
         200: z.array(z.custom<typeof logs.$inferSelect>()),
       },
-    },
+    }
   }
 };
 

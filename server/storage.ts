@@ -11,12 +11,13 @@ export interface IStorage {
   // Targets
   createTarget(target: InsertTarget): Promise<Target>;
   getTarget(id: number): Promise<Target | undefined>;
-  updateTargetStatus(id: number, status: string, logNumber?: string): Promise<Target>;
+  getTargets(): Promise<Target[]>;
+  updateTarget(id: number, updates: Partial<InsertTarget>): Promise<Target>;
   
   // Breaches
   createBreach(breach: InsertBreach): Promise<Breach>;
   getBreach(id: number): Promise<Breach | undefined>;
-  updateBreachProgress(id: number, progress: number, errorCode?: string): Promise<Breach>;
+  updateBreach(id: number, updates: Partial<InsertBreach>): Promise<Breach>;
   
   // Treasury
   getTransactions(): Promise<Transaction[]>;
@@ -38,9 +39,13 @@ export class DatabaseStorage implements IStorage {
     return target;
   }
 
-  async updateTargetStatus(id: number, status: string, logNumber?: string): Promise<Target> {
+  async getTargets(): Promise<Target[]> {
+    return await db.select().from(targets).orderBy(desc(targets.createdAt));
+  }
+
+  async updateTarget(id: number, updates: Partial<InsertTarget>): Promise<Target> {
     const [updated] = await db.update(targets)
-      .set({ status, logNumber })
+      .set(updates)
       .where(eq(targets.id, id))
       .returning();
     return updated;
@@ -56,9 +61,9 @@ export class DatabaseStorage implements IStorage {
     return breach;
   }
 
-  async updateBreachProgress(id: number, progress: number, errorCode?: string): Promise<Breach> {
+  async updateBreach(id: number, updates: Partial<InsertBreach>): Promise<Breach> {
     const [updated] = await db.update(breaches)
-      .set({ progress, errorCode })
+      .set(updates)
       .where(eq(breaches.id, id))
       .returning();
     return updated;

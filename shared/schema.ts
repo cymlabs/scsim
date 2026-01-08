@@ -12,7 +12,7 @@ export const targets = pgTable("targets", {
   avatarUrl: text("avatar_url"),
   publicInfo: jsonb("public_info"),
   status: text("status").notNull().default("found"), // found, armed, breaching, error, completed
-  logNumber: text("log_number").unique(), // 12 character code
+  logNumber: text("log_number"), // 12 character code
   createdAt: timestamp("created_at").defaultNow(),
 });
 
@@ -45,14 +45,19 @@ export const logs = pgTable("logs", {
   timestamp: timestamp("timestamp").defaultNow(),
 });
 
-// === SCHEMAS ===
-export const insertTargetSchema = createInsertSchema(targets).omit({ id: true, createdAt: true, logNumber: true });
+// === BASE SCHEMAS ===
+export const insertTargetSchema = createInsertSchema(targets).omit({ id: true, createdAt: true });
 export const insertBreachSchema = createInsertSchema(breaches).omit({ id: true, createdAt: true });
 export const insertTransactionSchema = createInsertSchema(transactions).omit({ id: true, timestamp: true });
 export const insertLogSchema = createInsertSchema(logs).omit({ id: true, timestamp: true });
 
-// === TYPES ===
+// === EXPLICIT API CONTRACT TYPES ===
 export type Target = typeof targets.$inferSelect;
 export type Breach = typeof breaches.$inferSelect;
 export type Transaction = typeof transactions.$inferSelect;
 export type Log = typeof logs.$inferSelect;
+
+export type CreateTargetRequest = z.infer<typeof insertTargetSchema>;
+export type UpdateTargetRequest = Partial<CreateTargetRequest>;
+export type CreateBreachRequest = z.infer<typeof insertBreachSchema>;
+export type CreateTransactionRequest = z.infer<typeof insertTransactionSchema>;
