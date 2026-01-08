@@ -1,49 +1,58 @@
 
 import { z } from 'zod';
-import { insertJobSchema, jobs, logs, artifacts } from './schema';
+import { insertTargetSchema, targets, breaches, transactions, logs } from './schema';
 
 export const api = {
-  jobs: {
-    list: {
-      method: 'GET' as const,
-      path: '/api/jobs',
-      responses: {
-        200: z.array(z.custom<typeof jobs.$inferSelect>()),
-      },
-    },
-    create: {
+  targets: {
+    search: {
       method: 'POST' as const,
-      path: '/api/jobs',
-      input: insertJobSchema,
+      path: '/api/targets/search',
+      input: z.object({ username: z.string(), platform: z.string() }),
       responses: {
-        201: z.custom<typeof jobs.$inferSelect>(),
-        400: z.object({ message: z.string() }),
+        200: z.custom<typeof targets.$inferSelect>(),
       },
     },
     get: {
       method: 'GET' as const,
-      path: '/api/jobs/:id',
+      path: '/api/targets/:id',
       responses: {
-        200: z.custom<typeof jobs.$inferSelect>(),
+        200: z.custom<typeof targets.$inferSelect>(),
         404: z.object({ message: z.string() }),
+      },
+    },
+  },
+  breaches: {
+    create: {
+      method: 'POST' as const,
+      path: '/api/breaches',
+      input: z.object({ targetId: z.number(), type: z.enum(['FULL_OWN', 'ANON_ACC']) }),
+      responses: {
+        201: z.custom<typeof breaches.$inferSelect>(),
+      },
+    },
+    status: {
+      method: 'GET' as const,
+      path: '/api/breaches/:id',
+      responses: {
+        200: z.custom<typeof breaches.$inferSelect>(),
+      },
+    },
+  },
+  treasury: {
+    list: {
+      method: 'GET' as const,
+      path: '/api/treasury',
+      responses: {
+        200: z.array(z.custom<typeof transactions.$inferSelect>()),
       },
     },
   },
   logs: {
     list: {
       method: 'GET' as const,
-      path: '/api/jobs/:id/logs',
+      path: '/api/targets/:id/logs',
       responses: {
         200: z.array(z.custom<typeof logs.$inferSelect>()),
-      },
-    },
-  },
-  artifacts: {
-    list: {
-      method: 'GET' as const,
-      path: '/api/artifacts',
-      responses: {
-        200: z.array(z.custom<typeof artifacts.$inferSelect>()),
       },
     },
   }
