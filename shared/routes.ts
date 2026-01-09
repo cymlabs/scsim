@@ -1,6 +1,6 @@
 
 import { z } from 'zod';
-import { insertJobSchema, jobs, logs, artifacts } from './schema';
+import { insertJobSchema, jobs, logs, artifacts, SCENE_STATES } from './schema';
 
 export const api = {
   jobs: {
@@ -32,11 +32,18 @@ export const api = {
       method: 'PATCH' as const,
       path: '/api/jobs/:id/state',
       input: z.object({
-        state: z.string(),
+        state: z.enum(SCENE_STATES),
       }),
       responses: {
         200: z.custom<typeof jobs.$inferSelect>(),
         404: z.object({ message: z.string() }),
+      },
+    },
+    stream: {
+      method: 'GET' as const,
+      path: '/api/jobs/:id/stream',
+      responses: {
+        200: z.custom<ReadableStream>(),
       },
     },
   },

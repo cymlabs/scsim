@@ -3,6 +3,18 @@ import { pgTable, text, serial, integer, boolean, timestamp, jsonb } from "drizz
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
+// === STATE MACHINE TYPES ===
+export const SCENE_STATES = ["LOCATING", "ARMED", "RUNNING", "ERROR", "TREASURY"] as const;
+export type SceneState = typeof SCENE_STATES[number];
+
+export type StateEvent = 
+  | { type: "VERIFY" }
+  | { type: "ARM" }
+  | { type: "EXECUTE" }
+  | { type: "CRASH" }
+  | { type: "RESET" }
+  | { type: "JUMP_TO"; state: SceneState };
+
 // === JOB QUEUE ===
 export const jobs = pgTable("jobs", {
   id: serial("id").primaryKey(),
@@ -12,6 +24,7 @@ export const jobs = pgTable("jobs", {
   progress: integer("progress").default(0),
   total: integer("total").default(0),
   createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()),
   // Movie Prop Fields
   targetUsername: text("target_username"),
   platform: text("platform"),
@@ -19,6 +32,8 @@ export const jobs = pgTable("jobs", {
   targetPhotoUrl: text("target_photo_url"),
   simulationState: text("simulation_state").default("LOCATING"), // LOCATING, ARMED, RUNNING, ERROR, TREASURY
   logId: text("log_id"),
+  directorNotes: text("director_notes"),
+  seed: text("seed"), // Deterministic random seed for reproducibility
 });
 
 // === LOGS (The "Matrix" output) ===

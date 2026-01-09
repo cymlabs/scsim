@@ -1,0 +1,13 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1736437800000,
+      "tag": "0000_mighty_krakoa",
+      "contents": "CREATE TABLE IF NOT EXISTS \"jobs\" (\n\t\"id\" serial PRIMARY KEY NOT NULL,\n\t\"source\" text NOT NULL,\n\t\"query\" text NOT NULL,\n\t\"status\" text DEFAULT 'pending' NOT NULL,\n\t\"progress\" integer DEFAULT 0,\n\t\"total\" integer DEFAULT 0,\n\t\"created_at\" timestamp DEFAULT now(),\n\t\"updated_at\" timestamp DEFAULT now(),\n\t\"target_username\" text,\n\t\"platform\" text,\n\t\"target_name\" text,\n\t\"target_photo_url\" text,\n\t\"simulation_state\" text DEFAULT 'LOCATING',\n\t\"log_id\" text,\n\t\"director_notes\" text,\n\t\"seed\" text\n);\n--> statement-breakpoint\nCREATE TABLE IF NOT EXISTS \"logs\" (\n\t\"id\" serial PRIMARY KEY NOT NULL,\n\t\"job_id\" integer REFERENCES \"jobs\"(\"id\"),\n\t\"message\" text NOT NULL,\n\t\"level\" text DEFAULT 'info' NOT NULL,\n\t\"timestamp\" timestamp DEFAULT now()\n);\n--> statement-breakpoint\nCREATE TABLE IF NOT EXISTS \"artifacts\" (\n\t\"id\" serial PRIMARY KEY NOT NULL,\n\t\"job_id\" integer REFERENCES \"jobs\"(\"id\"),\n\t\"url\" text NOT NULL,\n\t\"source_url\" text,\n\t\"metadata\" jsonb,\n\t\"hash\" text,\n\t\"created_at\" timestamp DEFAULT now()\n);"
+    }
+  ]
+}

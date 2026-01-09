@@ -5,6 +5,8 @@ import { storage } from "./storage";
 import { api } from "@shared/routes";
 import { z } from "zod";
 import { ScraperManager } from "./scraper";
+import { streamJobLogs, createSeededRandom } from "./log-factory";
+import { generateLogId } from "@shared/state-machine";
 
 export async function registerRoutes(
   httpServer: Server,
@@ -16,7 +18,14 @@ export async function registerRoutes(
   app.post(api.jobs.create.path, async (req, res) => {
     try {
       const input = api.jobs.create.input.parse(req.body);
-      const job = await storage.createJob(input);
+      const seed = Math.random().toString(36).substring(2, 10);
+      
+      const createdJob = await storage.createJob({
+        ...input,
+        seed,
+      });
+      const logId = generateLogId(seed);
+      const job = await storage.updateSimulationState(createdJob.id, "LOCATING", logId);
       
       // Start processing in background
       scraper.processJob(job).catch(console.error);
@@ -41,6 +50,62 @@ export async function registerRoutes(
     res.json(job);
   });
 
+  // SSE Streaming endpoint
+  app.get(api.jobs.stream.path, async (req, res) => {
+    const jobId = Number(req.params.id);
+    const job = await storage.getJob(jobId);
+    
+    if (!job) {
+      return res.status(404).json({ message: "Job not found" });
+    }
+
+    // Set up SSE headers
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+
+    // Start streaming logs based on job state
+    const logGenerator = streamJobLogs(
+      jobId,
+      job.simulationState as any,
+      job.seed || "default",
+      async (log) => {
+        // Save to DB
+        await storage.addLog({
+          jobId,
+          message: log.message,
+          level: log.level,
+        });
+
+        // Send via SSE
+        res.write(`event: log\ndata: ${JSON.stringify({
+          id: Math.random(),
+          jobId,
+          message: log.message,
+          level: log.level,
+          timestamp: new Date(),
+        })}\n\n`);
+      },
+      1 // Speed multiplier
+    );
+
+    // Stream all logs
+    (async () => {
+      try {
+        await logGenerator;
+        res.end();
+      } catch (err) {
+        console.error("Stream error:", err);
+        res.end();
+      }
+    })();
+
+    // Client disconnection
+    req.on("close", () => {
+      res.end();
+    });
+  });
+
   // Logs
   app.get(api.logs.list.path, async (req, res) => {
     const logs = await storage.getJobLogs(Number(req.params.id));
@@ -58,33 +123,14 @@ export async function registerRoutes(
       const { state } = api.jobs.updateState.input.parse(req.body);
       const id = Number(req.params.id);
       
-      let logId = undefined;
-      if (state === "ARMED") {
-        logId = Math.random().toString(36).substring(2, 14).toUpperCase();
-      }
-      
+      const job = await storage.getJob(id);
+      if (!job) return res.status(404).json({ message: "Job not found" });
+
+      const logId =
+        state === "ARMED"
+          ? generateLogId(job.seed || "default")
+          : job.logId ?? undefined;
       const updatedJob = await storage.updateSimulationState(id, state, logId);
-      
-      // Auto-generate logs for "RUNNING" state
-      if (state === "RUNNING") {
-        const hackingLogs = [
-          "Establishing persistent uplink...",
-          "Bypassing 2FA...",
-          "Decrypting 'My Eyes Only' container...",
-          "Handshake accepted",
-          "Injecting payload...",
-          "Dumping database...",
-          "Clearing footprints..."
-        ];
-        
-        let delay = 500;
-        for (const msg of hackingLogs) {
-          setTimeout(async () => {
-            await storage.addLog({ jobId: id, message: msg, level: "info" });
-          }, delay);
-          delay += 1500;
-        }
-      }
 
       res.json(updatedJob);
     } catch (err) {
